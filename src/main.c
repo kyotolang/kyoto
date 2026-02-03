@@ -1,11 +1,13 @@
 #include <stdlib.h>
+#include <string.h>
+#include <sys/errno.h>
 
 #define extern_
-#include "global/global.h"
+#include <global/global.h>
 #undef extern_
 
 #include <scanner/scanner.h>
-#include "ast/ast.h"
+#include <ast/ast.h>
 
 int main(int argc, char** argv) {
     if (argc != 2) {
@@ -13,17 +15,19 @@ int main(int argc, char** argv) {
         exit(1);
     }
 
-    FILE *file = fopen(argv[1], "r");
+    init();
 
-    init(file);
+    if ((Infile = fopen(argv[1], "r")) == NULL) {
+        fprintf(stderr, "unable to open file %s: %s\n", argv[1], strerror(errno));
+        exit(1);
+    }
+
 
     scan(&Token);
 
-    struct ast_node *n = binexpr();
+    struct ast_node *n = binexpr(0);
 
     printf("%d", interpretAST(n));
-
-    fclose(file);
 
     return 0;
 }

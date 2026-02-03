@@ -12,6 +12,8 @@
 #include <scanner/scanner.h>
 #include <scanner/token.h>
 
+#include "expr/expr.h"
+
 struct ast_node *make_node(int op, struct ast_node *left, struct ast_node *right, int value) {
     struct ast_node *n = malloc(sizeof(struct ast_node));
     if (n == NULL) {
@@ -49,23 +51,27 @@ struct ast_node *primary(void) {
     }
 }
 
-struct ast_node *binexpr(void) {
-    struct ast_node *n, *left, *right;
-    int nodetype;
+struct ast_node *binexpr(int prevtokprec) {
+    struct ast_node *left, *right;
+    int token;
 
     left = primary();
 
-    if (Token.token == T_EOF)
+    token = Token.token;
+    if (token == T_EOF)
         return (left);
 
-    nodetype = arithop(Token.token);
+    while (op_precedence(token) > prevtokprec) {
+        scan(&Token);
+        right = binexpr(op_precedence(token));
+        left = make_node(arithop(token), left, right, 0);
 
-    scan(&Token);
+        token = Token.token;
+        if (token == T_EOF)
+            return (left);
+    }
 
-    right = binexpr();
-
-    n = make_node(nodetype, left, right, 0);
-    return (n);
+    return (left);
 }
 
 static char *ASTop[] = {"+", "-", "*", "/"};

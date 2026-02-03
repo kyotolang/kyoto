@@ -24,7 +24,8 @@ struct ast_node *make_unary(int op, struct ast_node *left, int value);
 
 struct ast_node *primary(void);
 
-struct ast_node *binexpr(void);
+// TODO: Document the behaviour and especcialy what `prevtokprec` means (previous token precedence)
+struct ast_node *binexpr(int prevtokprec);
 
 int interpretAST(struct ast_node *n);
 

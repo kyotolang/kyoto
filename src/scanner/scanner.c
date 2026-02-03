@@ -24,10 +24,9 @@ static int scanint(int c);
 
 static int chrpos(char *s, int c);
 
-void init(FILE *infile) {
+void init(void) {
     Line = 1;
     Putback = '\n';
-    Infile = infile;
 }
 
 void scanfile() {

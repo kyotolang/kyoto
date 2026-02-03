@@ -5,6 +5,9 @@
 
 #include <scanner/scanner.h>
 #include <scanner/token.h>
+#include <sys/errno.h>
+
+#include <global/global.h>
 
 #ifndef TEST_SRC_DIR
 #define TEST_SRC_DIR "tests/scanner"
@@ -53,10 +56,12 @@ int main(int argc, char *argv[]) {
         }
 
         snprintf(path, sizeof(path), "%s/%s", TEST_SRC_DIR, tests[i].file);
-        FILE *f = fopen(path, "r");
-        assert(f && "failed to open test file");
+        if ((Infile = fopen(path, "r")) == NULL) {
+            fprintf(stderr, "unable to open file %s: %s\n", path, strerror(errno));
+            exit(1);
+        }
 
-        init(f);
+        init();
 
         struct token t;
         int idx = 0;
@@ -71,7 +76,6 @@ int main(int argc, char *argv[]) {
             idx++;
         }
         assert(idx == tests[i].token_count);
-        fclose(f);
     }
 
     printf("all scanner tests passed!\n");

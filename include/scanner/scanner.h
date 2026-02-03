@@ -9,7 +9,7 @@
 
 #include "scanner/token.h"
 
-void init(FILE *infile);
+void init(void);
 
 void scanfile();
 
