@@ -9,11 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "global/global.h"
 #include <scanner/token.h>
-
-static int Line;
-static int Putback;
-static FILE *Infile;
 
 char *tokstr[] = {"+", "-", "*", "/", "intlit"};
 
@@ -28,6 +25,8 @@ static int scanint(int c);
 static int chrpos(char *s, int c);
 
 void init(FILE *infile) {
+    Line = 1;
+    Putback = '\n';
     Infile = infile;
 }
 
@@ -64,9 +63,7 @@ static void putback(int c) {
 }
 
 static int skip(void) {
-    int c;
-
-    c = next();
+    int c = next();
     while (' ' == c || '\t' == c || '\n' == c || '\r' == c || '\f' == c) {
         c = next();
     }
@@ -75,12 +72,11 @@ static int skip(void) {
 }
 
 int scan(struct token *t) {
-    int c;
-
-    c = skip();
+    int c = skip();
 
     switch (c) {
         case EOF:
+            t->token = T_EOF;
             return 0;
         case '+':
             t->token = T_PLUS;

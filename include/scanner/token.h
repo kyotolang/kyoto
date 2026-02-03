@@ -11,7 +11,7 @@ struct token {
 };
 
 enum {
-    T_PLUS, T_MINUS, T_MUL, T_DIV, T_INT
+    T_EOF, T_PLUS, T_MINUS, T_MUL, T_DIV, T_INT
 };
 
 #endif //KERN_TOKEN_H

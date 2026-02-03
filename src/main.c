@@ -1,9 +1,14 @@
 #include <stdlib.h>
 
+#define extern_
+#include "global/global.h"
+#undef extern_
+
 #include <scanner/scanner.h>
+#include "ast/ast.h"
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
+    if (argc != 2) {
         printf("usage: %s <file>\n", argv[0]);
         exit(1);
     }
@@ -12,7 +17,11 @@ int main(int argc, char** argv) {
 
     init(file);
 
-    scanfile();
+    scan(&Token);
+
+    struct ast_node *n = binexpr();
+
+    printf("%d", interpretAST(n));
 
     fclose(file);
 

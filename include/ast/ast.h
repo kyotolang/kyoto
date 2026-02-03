@@ -1,0 +1,31 @@
+//
+// Created by s chernyavskiy on 03.02.2026.
+//
+
+#ifndef KERN_AST_H
+#define KERN_AST_H
+
+enum {
+    A_ADD, A_SUB, A_MUL, A_DIV, A_INT,
+};
+
+struct ast_node {
+    int op;
+    struct ast_node *left;
+    struct ast_node *right;
+    int value;
+};
+
+struct ast_node *make_node(int op, struct ast_node *left, struct ast_node *right, int value);
+
+struct ast_node *make_leaf(int op, int value);
+
+struct ast_node *make_unary(int op, struct ast_node *left, int value);
+
+struct ast_node *primary(void);
+
+struct ast_node *binexpr(void);
+
+int interpretAST(struct ast_node *n);
+
+#endif //KERN_AST_H

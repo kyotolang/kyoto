@@ -34,10 +34,24 @@ struct expected tests[] = {
     }
 };
 
-int main(void) {
+int main(int argc, char *argv[]) {
+    int test_index = -1;
+
+    if (argc > 1) {
+        test_index = atoi(argv[1]);
+        if (test_index < 0 || test_index >= sizeof(tests)/sizeof(tests[0])) {
+            fprintf(stderr, "Invalid test index: %d\n", test_index);
+            return 1;
+        }
+    }
+
     char path[512];
 
-    for (size_t i=0; i<sizeof(tests)/sizeof(tests[0]); i++) {
+    for (size_t i = 0; i < sizeof(tests)/sizeof(tests[0]); i++) {
+        if (test_index != -1 && i != test_index) {
+            continue;
+        }
+
         snprintf(path, sizeof(path), "%s/%s", TEST_SRC_DIR, tests[i].file);
         FILE *f = fopen(path, "r");
         assert(f && "failed to open test file");
