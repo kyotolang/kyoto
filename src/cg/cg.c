@@ -11,7 +11,6 @@
 static int freereg[4];
 static char *reglist[4] = { "%r8","%r9","%r10","%r11" };
 
-static void freeall_registers(void);
 static int alloc_register(void);
 static void free_register(int reg);
 
@@ -56,7 +55,7 @@ void cgprintint(int r) {
     free_register(r);
 }
 
-static void freeall_registers(void)
+void freeall_registers(void)
 {
     freereg[0]= freereg[1]= freereg[2]= freereg[3]= 1;
 }

@@ -37,6 +37,11 @@ struct expected tests[] = {
     }
 };
 
+static void init(void) {
+    Line = 1;
+    Putback = '\n';
+}
+
 int main(int argc, char *argv[]) {
     int test_index = -1;
 

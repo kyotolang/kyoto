@@ -29,6 +29,16 @@ struct ast_node *binexpr(int prevtokprec);
 
 int interpretAST(struct ast_node *n);
 
+int genAST(struct ast_node *n);
+
 void generatecode(struct ast_node *root);
+
+void genpreamble();
+
+void genpostamble();
+
+void genfreeregs();
+
+void genprintint(int reg);
 
 #endif //KERN_AST_H

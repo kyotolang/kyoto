@@ -9,10 +9,10 @@
 
 #include "scanner/token.h"
 
-void init(void);
-
 void scanfile();
 
 int scan(struct token *t);
 
-#endif //KERN_SCAN_H
+int scanindent(int c, char *buf, int lim);
+
+#endif // KERN_SCAN_H

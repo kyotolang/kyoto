@@ -7,12 +7,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <ast/ast.h>
 #include <cg/cg.h>
 #include <expr/expr.h>
 #include <global/global.h>
 #include <parser/parser.h>
 #include <scanner/scanner.h>
 #include <scanner/token.h>
+
+extern void match(int t, char *what);
 
 struct ast_node *make_node(int op, struct ast_node *left, struct ast_node *right, int value) {
     struct ast_node *n = malloc(sizeof(struct ast_node));
@@ -45,6 +48,11 @@ struct ast_node *primary(void) {
             n = make_leaf(A_INT, Token.value);
             scan(&Token);
             return n;
+        case T_LPAREN:
+            match(T_LPAREN, "(");
+            n = binexpr(0);
+            match(T_RPAREN, ")");
+            return n;
         default:
             fprintf(stderr, "syntax error on line %d\n", Line);
             exit(1);
@@ -58,7 +66,7 @@ struct ast_node *binexpr(int prevtokprec) {
     left = primary();
 
     token = Token.token;
-    if (token == T_EOF)
+    if (token == T_SEMI || token == T_RPAREN || token == T_EOF)
         return (left);
 
     while (op_precedence(token) > prevtokprec) {
@@ -67,7 +75,7 @@ struct ast_node *binexpr(int prevtokprec) {
         left = make_node(arithop(token), left, right, 0);
 
         token = Token.token;
-        if (token == T_EOF)
+        if (token == T_SEMI || token == T_RPAREN || token == T_EOF)
             return (left);
     }
 
@@ -129,6 +137,19 @@ int genAST(struct ast_node *n) {
             fprintf(stderr, "unknown operator %d\n", n->op);
             exit(1);
     }
+}
+
+void genpreamble() {
+    cgpreamble();
+}
+void genpostamble() {
+    cgpostamble();
+}
+void genfreeregs() {
+    freeall_registers();
+}
+void genprintint(int reg) {
+    cgprintint(reg);
 }
 
 void generatecode(struct ast_node *root) {

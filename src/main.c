@@ -8,6 +8,12 @@
 
 #include <scanner/scanner.h>
 #include <ast/ast.h>
+#include <statement/statement.h>
+
+static void init(void) {
+    Line = 1;
+    Putback = '\n';
+}
 
 int main(int argc, char** argv) {
     if (argc != 2) {
@@ -29,12 +35,12 @@ int main(int argc, char** argv) {
 
 
     scan(&Token);
-
-    struct ast_node *n = binexpr(0);
-
-    printf("%d", interpretAST(n));
-    generatecode(n);
+    genpreamble();
+    statements();
+    genpostamble();
 
     fclose(Outfile);
+    exit(0);
+
     return 0;
 }

@@ -7,7 +7,7 @@ project(${PROJECT_NAME} C)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-#add_compile_options(-Wall -Wextra -Werror)
+# add_compile_options(-Wall -Wextra -Werror)
 
 include(CTest)
 enable_testing()
@@ -41,7 +41,6 @@ foreach(MODULE_PATH ${MODULE_DIRS})
         endif()
     endif()
 endforeach()
-
 
 add_executable(kern
         src/main.c

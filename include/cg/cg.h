@@ -21,4 +21,6 @@ void cgpreamble(void);
 
 void cgpostamble(void);
 
+void freeall_registers(void);
+
 #endif //KERN_CG_H
