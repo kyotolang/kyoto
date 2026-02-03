@@ -9,3 +9,4 @@ int Putback = 0;
 FILE *Infile = NULL;
 struct token Token;
 char Text[TEXTLEN + 1] = {0};
+struct symtable Gsym[NSYMBOLS] = {};

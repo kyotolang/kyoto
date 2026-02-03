@@ -22,17 +22,17 @@ struct expected {
 struct expected tests[] = {
     {
         "input1.kn",
-        { {T_INT, 2}, {T_PLUS}, {T_INT, 3}, {T_MUL}, {T_INT, 5}, {T_MINUS}, {T_INT, 8}, {T_DIV}, {T_INT, 3} },
+        { {T_INTLIT, 2}, {T_PLUS}, {T_INTLIT, 3}, {T_MUL}, {T_INTLIT, 5}, {T_MINUS}, {T_INTLIT, 8}, {T_DIV}, {T_INTLIT, 3} },
         9
     },
     {
         "input2.kn",
-        { {T_INT, 13}, {T_MINUS}, {T_INT, 6}, {T_PLUS}, {T_INT, 4}, {T_MUL}, {T_INT, 5}, {T_PLUS}, {T_INT, 8}, {T_DIV}, {T_INT, 3} },
+        { {T_INTLIT, 13}, {T_MINUS}, {T_INTLIT, 6}, {T_PLUS}, {T_INTLIT, 4}, {T_MUL}, {T_INTLIT, 5}, {T_PLUS}, {T_INTLIT, 8}, {T_DIV}, {T_INTLIT, 3} },
         11
     },
     {
         "input3.kn",
-        { {T_INT,12}, {T_INT,34}, {T_PLUS}, {T_MINUS}, {T_INT,56}, {T_MUL}, {T_DIV}, {T_MINUS}, {T_MINUS}, {T_INT,8}, {T_PLUS}, {T_MUL}, {T_INT,2} },
+        { {T_INTLIT,12}, {T_INTLIT,34}, {T_PLUS}, {T_MINUS}, {T_INTLIT,56}, {T_MUL}, {T_DIV}, {T_MINUS}, {T_MINUS}, {T_INTLIT,8}, {T_PLUS}, {T_MUL}, {T_INTLIT,2} },
         13
     }
 };
@@ -75,7 +75,7 @@ int main(int argc, char *argv[]) {
             const struct token expected = tests[i].tokens[idx];
 
             assert(t.token == expected.token);
-            if (t.token == T_INT) {
+            if (t.token == T_INTLIT) {
                 assert(t.value == expected.value);
             }
             idx++;

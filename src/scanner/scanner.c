@@ -31,7 +31,7 @@ void scanfile() {
 
     while (scan(&T)) {
         printf("Token %s", tokstr[T.token]);
-        if (T.token == T_INT)
+        if (T.token == T_INTLIT)
             printf(", value %d", T.value);
         printf("\n");
     }
@@ -67,10 +67,13 @@ int scan(struct token *t) {
         case ')':
             t->token = T_RPAREN;
             break;
+        case '=':
+            t->token = T_EQUALS;
+            break;
         default:
             if (isdigit(c)) {
-                t->token = T_INT;
                 t->value = scanint(c);
+                t->token = T_INTLIT;
                 break;
             } else if (isalpha(c) || '_' == c) {
                 scanindent(c, Text, TEXTLEN);
@@ -80,8 +83,8 @@ int scan(struct token *t) {
                     break;
                 }
 
-                printf("bad symbol %s on line %d\n", Text, Line);
-                exit(1);
+                t->token = T_IDENT;
+                break;
             }
 
             printf("bad character %c on line %d\n", c, Line);
@@ -112,10 +115,14 @@ int scanindent(int c, char *buf, int lim) {
 
 static int keyword(char *s) {
     switch (*s) {
-      case 'p':
-        if (!strcmp(s, "print"))
-          return (T_PRINT);
-        break;
+        case 'p':
+            if (!strcmp(s, "print"))
+                return (T_PRINT);
+            break;
+        case 'i':
+            if (!strcmp(s, "i32"))
+                return (T_INT);
+            break;
     }
     return (0);
 }

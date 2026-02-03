@@ -7,8 +7,16 @@
 
 void match(int t, char *what);
 
+void statements(void);
+
+void var_declaration(void);
+
+void print_statement(void);
+
 void semi(void);
 
-void statements(void);
+void ident(void);
+
+void assignment_statement(void);
 
 #endif //KERN_STATEMENT_H

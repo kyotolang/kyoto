@@ -23,4 +23,14 @@ void cgpostamble(void);
 
 void freeall_registers(void);
 
+int cgloadglob(char *identifier);
+
+int cgloadint(int value);
+
+int cgstorglob(int r, char *identifier);
+
+void cgglobsym(char *sym);
+
+void genglobsym(char *s);
+
 #endif //KERN_CG_H

@@ -40,7 +40,6 @@ int main(int argc, char** argv) {
     genpostamble();
 
     fclose(Outfile);
-    exit(0);
 
     return 0;
 }

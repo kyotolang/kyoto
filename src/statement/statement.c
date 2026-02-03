@@ -1,39 +1,111 @@
 #include <statement/statement.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 #include <ast/ast.h>
 #include <scanner/scanner.h>
 #include <scanner/token.h>
+#include "sym/sym.h"
+#include "cg/cg.h"
 #include <global/global.h>
 
 void match(int t, char *what) {
-  if (Token.token == t) {
-    scan(&Token);
-  } else {
-    printf("%s expected on line %d\n", what, Line);
-    exit(1);
-  }
-}
-
-void semi(void) {
-  match(T_SEMI, ";");
+    if (Token.token == t) {
+        scan(&Token);
+    } else {
+        printf("%s expected on line %d\n", what, Line);
+        exit(1);
+    }
 }
 
 void statements(void) {
-  struct ast_node *tree;
-  int reg;
+    while (1) {
+        switch (Token.token) {
+            case T_PRINT:
+                print_statement();
+                break;
+            case T_INT:
+                var_declaration();
+                break;
+            case T_IDENT:
+                assignment_statement();
+                break;
+            case T_EOF:
+                return;
+            default:
+                printf("syntax error, token %d on line %d\n", Token.token, Line);
+                exit(1);
+        }
+    }
+}
 
-  while (1) {
+void var_declaration(void) {
+    struct ast_node *left, *right, *tree;
+    int id;
+
+    match(T_INT, "i32");
+    ident();
+
+    char *varname = strdup(Text);
+
+    addglob(varname);
+    id = findglob(varname);
+    genglobsym(varname);
+
+    if (Token.token == T_EQUALS) {
+        match(T_EQUALS, "=");
+
+        right = make_leaf(A_LVIDENT, id);
+        left = binexpr(0);
+        tree = make_node(A_ASSIGN, left, right, 0);
+
+        genAST(tree, -1);
+        genfreeregs();
+    }
+
+    semi();
+}
+
+void print_statement(void) {
+    struct ast_node *tree;
+    int reg;
+
     match(T_PRINT, "print");
 
     tree = binexpr(0);
-    reg = genAST(tree);
+    reg = genAST(tree, -1);
     genprintint(reg);
     genfreeregs();
 
     semi();
-    if (Token.token == T_EOF)
-      return;
-  }
 }
+
+void assignment_statement(void) {
+    struct ast_node *left, *right, *tree;
+    int id;
+
+    ident();
+
+    if ((id = findglob(Text)) == -1) {
+        printf("undeclared variable %s", Text);
+        exit(1);
+    }
+
+    right = make_leaf(A_LVIDENT, id);
+
+    match(T_EQUALS, "=");
+
+    left = binexpr(0);
+
+    tree = make_node(A_ASSIGN, left, right, 0);
+
+    genAST(tree, -1);
+    genfreeregs();
+
+    semi();
+}
+
+void semi(void) { match(T_SEMI, ";"); }
+
+void ident(void) { match(T_IDENT, "identifier"); }

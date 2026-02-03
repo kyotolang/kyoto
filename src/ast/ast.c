@@ -14,6 +14,7 @@
 #include <parser/parser.h>
 #include <scanner/scanner.h>
 #include <scanner/token.h>
+#include <sym/sym.h>
 
 extern void match(int t, char *what);
 
@@ -27,7 +28,7 @@ struct ast_node *make_node(int op, struct ast_node *left, struct ast_node *right
     n->op = op;
     n->left = left;
     n->right = right;
-    n->value = value;
+    n->v.intvalue = value;
 
     return n;
 }
@@ -42,10 +43,18 @@ struct ast_node *make_unary(int op, struct ast_node *left, int value) {
 
 struct ast_node *primary(void) {
     struct ast_node *n;
+    int id;
 
     switch (Token.token) {
-        case T_INT:
-            n = make_leaf(A_INT, Token.value);
+        case T_INTLIT:
+            n = make_leaf(A_INTLIT, Token.value);
+            scan(&Token);
+            return n;
+        case T_IDENT:
+            id = findglob(Text);
+            if (id == -1)
+            fprintf(stderr, "unknown variable %s\n", Text);
+            n = make_leaf(A_IDENT, id);
             scan(&Token);
             return n;
         case T_LPAREN:
@@ -93,7 +102,7 @@ int interpretAST(struct ast_node *n) {
         rightval = interpretAST(n->right);
 
     if (n->op == A_INT)
-        printf("int %d\n", n->value);
+        printf("int %d\n", n->v.intvalue);
     else
         printf("%d %s %d\n", leftval, ASTop[n->op], rightval);
 
@@ -107,20 +116,20 @@ int interpretAST(struct ast_node *n) {
         case A_DIV:
             return (leftval / rightval);
         case A_INT:
-            return (n->value);
+            return (n->v.intvalue);
         default:
             fprintf(stderr, "unknown operator %d\n", n->op);
             exit(1);
     }
 }
 
-int genAST(struct ast_node *n) {
+int genAST(struct ast_node *n, int reg) {
     int leftreg, rightreg;
 
     if (n->left)
-        leftreg = genAST(n->left);
+        leftreg = genAST(n->left, -1);
     if (n->right)
-        rightreg = genAST(n->right);
+        rightreg = genAST(n->right, leftreg);
 
     switch (n->op) {
         case A_ADD:
@@ -131,8 +140,14 @@ int genAST(struct ast_node *n) {
             return cgmul(leftreg, rightreg);
         case A_DIV:
             return cgdiv(leftreg, rightreg);
-        case A_INT:
-            return cgload(n->value);
+        case A_INTLIT:
+            return (cgloadint(n->v.intvalue));
+        case A_IDENT:
+            return (cgloadglob(Gsym[n->v.id].name));
+        case A_LVIDENT:
+            return (cgstorglob(reg, Gsym[n->v.id].name));
+        case A_ASSIGN:
+            return (rightreg);
         default:
             fprintf(stderr, "unknown operator %d\n", n->op);
             exit(1);
@@ -150,13 +165,4 @@ void genfreeregs() {
 }
 void genprintint(int reg) {
     cgprintint(reg);
-}
-
-void generatecode(struct ast_node *root) {
-    int reg;
-
-    cgpreamble();
-    reg = genAST(root);
-    cgprintint(reg);
-    cgpostamble();
 }
