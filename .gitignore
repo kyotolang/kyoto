@@ -70,3 +70,5 @@ Testing/
 
 .idea
 cmake-build-debug/
+
+*.s

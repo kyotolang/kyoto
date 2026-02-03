@@ -16,6 +16,7 @@
 extern_ int Line;
 extern_ int Putback;
 extern_ FILE *Infile;
+extern_ FILE *Outfile;
 extern_ struct token Token;
 
 #endif //KERN_GLOBAL_H

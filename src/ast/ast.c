@@ -7,12 +7,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <cg/cg.h>
+#include <expr/expr.h>
 #include <global/global.h>
 #include <parser/parser.h>
 #include <scanner/scanner.h>
 #include <scanner/token.h>
-
-#include "expr/expr.h"
 
 struct ast_node *make_node(int op, struct ast_node *left, struct ast_node *right, int value) {
     struct ast_node *n = malloc(sizeof(struct ast_node));
@@ -104,4 +104,38 @@ int interpretAST(struct ast_node *n) {
             fprintf(stderr, "unknown operator %d\n", n->op);
             exit(1);
     }
+}
+
+int genAST(struct ast_node *n) {
+    int leftreg, rightreg;
+
+    if (n->left)
+        leftreg = genAST(n->left);
+    if (n->right)
+        rightreg = genAST(n->right);
+
+    switch (n->op) {
+        case A_ADD:
+            return cgadd(leftreg, rightreg);
+        case A_SUB:
+            return cgsub(leftreg, rightreg);
+        case A_MUL:
+            return cgmul(leftreg, rightreg);
+        case A_DIV:
+            return cgdiv(leftreg, rightreg);
+        case A_INT:
+            return cgload(n->value);
+        default:
+            fprintf(stderr, "unknown operator %d\n", n->op);
+            exit(1);
+    }
+}
+
+void generatecode(struct ast_node *root) {
+    int reg;
+
+    cgpreamble();
+    reg = genAST(root);
+    cgprintint(reg);
+    cgpostamble();
 }

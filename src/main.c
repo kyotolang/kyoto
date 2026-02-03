@@ -22,12 +22,19 @@ int main(int argc, char** argv) {
         exit(1);
     }
 
+    if ((Outfile = fopen("out.s", "w")) == NULL) {
+        fprintf(stderr, "unable to create out.s: %s\n", strerror(errno));
+        exit(1);
+    }
+
 
     scan(&Token);
 
     struct ast_node *n = binexpr(0);
 
     printf("%d", interpretAST(n));
+    generatecode(n);
 
+    fclose(Outfile);
     return 0;
 }
