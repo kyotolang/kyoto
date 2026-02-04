@@ -68,14 +68,44 @@ int scan(struct token *t) {
             t->token = T_RPAREN;
             break;
         case '=':
-            t->token = T_EQUALS;
+            if ((c = next()) == '=') {
+                t->token = T_EQ;
+            } else {
+                putback(c);
+                t->token = T_ASSIGN;
+            }
+            break;
+        case '!':
+            if ((c = next()) == '=') {
+                t->token = T_NE;
+            } else {
+                printf("bad character %c on line %d\n", c, Line);
+                exit(1);
+            }
+            break;
+        case '<':
+            if ((c = next()) == '=') {
+                t->token = T_LE;
+            } else {
+                putback(c);
+                t->token = T_LT;
+            }
+            break;
+        case '>':
+            if ((c = next()) == '=') {
+                t->token = T_GE;
+            } else {
+                putback(c);
+                t->token = T_GT;
+            }
             break;
         default:
             if (isdigit(c)) {
                 t->value = scanint(c);
                 t->token = T_INTLIT;
                 break;
-            } else if (isalpha(c) || '_' == c) {
+            }
+            if (isalpha(c) || '_' == c) {
                 scanindent(c, Text, TEXTLEN);
 
                 if ((tokentype = keyword(Text))) {
@@ -171,5 +201,5 @@ static int scanint(int c) {
 
 static int chrpos(char *s, int c) {
     char *p = strchr(s, c);
-    return (int)(p ? p - s : -1);
+    return (int) (p ? p - s : -1);
 }

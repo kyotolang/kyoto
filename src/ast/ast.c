@@ -101,7 +101,7 @@ int interpretAST(struct ast_node *n) {
     if (n->right)
         rightval = interpretAST(n->right);
 
-    if (n->op == A_INT)
+    if (n->op == A_INTLIT)
         printf("int %d\n", n->v.intvalue);
     else
         printf("%d %s %d\n", leftval, ASTop[n->op], rightval);
@@ -109,13 +109,13 @@ int interpretAST(struct ast_node *n) {
     switch (n->op) {
         case A_ADD:
             return (leftval + rightval);
-        case A_SUB:
+        case A_SUBTRACT:
             return (leftval - rightval);
-        case A_MUL:
+        case A_MULTIPLY:
             return (leftval * rightval);
-        case A_DIV:
+        case A_DIVIDE:
             return (leftval / rightval);
-        case A_INT:
+        case A_INTLIT:
             return (n->v.intvalue);
         default:
             fprintf(stderr, "unknown operator %d\n", n->op);
@@ -134,11 +134,11 @@ int genAST(struct ast_node *n, int reg) {
     switch (n->op) {
         case A_ADD:
             return cgadd(leftreg, rightreg);
-        case A_SUB:
+        case A_SUBTRACT:
             return cgsub(leftreg, rightreg);
-        case A_MUL:
+        case A_MULTIPLY:
             return cgmul(leftreg, rightreg);
-        case A_DIV:
+        case A_DIVIDE:
             return cgdiv(leftreg, rightreg);
         case A_INTLIT:
             return (cgloadint(n->v.intvalue));
@@ -148,6 +148,18 @@ int genAST(struct ast_node *n, int reg) {
             return (cgstorglob(reg, Gsym[n->v.id].name));
         case A_ASSIGN:
             return (rightreg);
+        case A_EQ:
+            return (cgequal(leftreg, rightreg));
+        case A_NE:
+            return (cgnotequal(leftreg, rightreg));
+        case A_LT:
+            return (cglessthan(leftreg, rightreg));
+        case A_GT:
+            return (cggreaterthan(leftreg, rightreg));
+        case A_LE:
+            return (cglessequal(leftreg, rightreg));
+        case A_GE:
+            return (cggreaterequal(leftreg, rightreg));
         default:
             fprintf(stderr, "unknown operator %d\n", n->op);
             exit(1);

@@ -53,8 +53,8 @@ void var_declaration(void) {
     id = findglob(varname);
     genglobsym(varname);
 
-    if (Token.token == T_EQUALS) {
-        match(T_EQUALS, "=");
+    if (Token.token == T_ASSIGN) {
+        match(T_ASSIGN, "=");
 
         right = make_leaf(A_LVIDENT, id);
         left = binexpr(0);
@@ -94,7 +94,7 @@ void assignment_statement(void) {
 
     right = make_leaf(A_LVIDENT, id);
 
-    match(T_EQUALS, "=");
+    match(T_ASSIGN, "=");
 
     left = binexpr(0);
 

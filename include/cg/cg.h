@@ -33,4 +33,16 @@ void cgglobsym(char *sym);
 
 void genglobsym(char *s);
 
+int cgequal(int r1, int r2);
+
+int cgnotequal(int r1, int r2);
+
+int cglessthan(int r1, int r2);
+
+int cggreaterthan(int r1, int r2);
+
+int cglessequal(int r1, int r2);
+
+int cggreaterequal(int r1, int r2);
+
 #endif //KERN_CG_H

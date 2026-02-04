@@ -5,8 +5,12 @@
 #ifndef KERN_AST_H
 #define KERN_AST_H
 
+// TODO: Document on how types are arranged based on their precedence.
 enum {
-    A_ADD, A_SUB, A_MUL, A_DIV, A_INT, A_ASSIGN, A_LVIDENT, A_IDENT, A_INTLIT
+    A_ADD=1, A_SUBTRACT, A_MULTIPLY, A_DIVIDE,
+    A_EQ, A_NE, A_LT, A_GT, A_LE, A_GE,
+    A_INTLIT,
+    A_IDENT, A_LVIDENT, A_ASSIGN
 };
 
 struct ast_node {
