@@ -10,9 +10,9 @@ int findglob(char *s) {
 
   for (i = 0; i < Globs; i++) {
     if (*s == *Gsym[i].name && !strcmp(s, Gsym[i].name))
-      return (i);
+      return i;
   }
-  return (-1);
+  return -1;
 }
 
 int newglob(void) {

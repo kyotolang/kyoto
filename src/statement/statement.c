@@ -4,11 +4,11 @@
 #include <string.h>
 
 #include <ast/ast.h>
+#include <cg/cg.h>
+#include <global/global.h>
 #include <scanner/scanner.h>
 #include <scanner/token.h>
-#include "sym/sym.h"
-#include "cg/cg.h"
-#include <global/global.h>
+#include <sym/sym.h>
 
 void match(int t, char *what) {
     if (Token.token == t) {

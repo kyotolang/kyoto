@@ -8,7 +8,7 @@
 // TODO: Document on how types are arranged based on their precedence.
 enum {
     A_ADD=1, A_SUBTRACT, A_MULTIPLY, A_DIVIDE,
-    A_EQ, A_NE, A_LT, A_GT, A_LE, A_GE,
+    A_EQ, A_NE, A_LT, A_LE, A_GT, A_GE,
     A_INTLIT,
     A_IDENT, A_LVIDENT, A_ASSIGN
 };
