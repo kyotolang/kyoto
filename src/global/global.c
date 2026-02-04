@@ -1,12 +1,14 @@
 //
-// Created by s chernyavskiy on 03.02.2026.
+// Created by chernyavskiy on 2/4/26.
 //
 
-#include "global/global.h"
+#include <internal/global/global.h>
 
 int Line = 0;
 int Putback = 0;
 FILE *Infile = NULL;
-struct token Token;
+FILE *Outfile = NULL;
+token Token;
 char Text[TEXTLEN + 1] = {0};
+
 struct symtable Gsym[NSYMBOLS] = {};

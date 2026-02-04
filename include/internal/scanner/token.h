@@ -2,15 +2,16 @@
 // Created by s chernyavskiy on 03.02.2026.
 //
 
-#ifndef KERN_TOKEN_H
-#define KERN_TOKEN_H
+#pragma once
+
+typedef struct token token;
 
 struct token {
     int token;
     int value;
 };
 
-enum {
+typedef enum token_kind {
     T_EOF,
 
     // Mathematical operations
@@ -27,6 +28,4 @@ enum {
     T_PRINT, T_INT,
 
     T_LPAREN, T_RPAREN,
-};
-
-#endif //KERN_TOKEN_H
+} token_kind;

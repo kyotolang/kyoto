@@ -2,8 +2,7 @@
 // Created by s chernyavskiy on 03.02.2026.
 //
 
-#ifndef KERN_CG_H
-#define KERN_CG_H
+#pragma once
 
 int cgload(int value);
 
@@ -44,5 +43,3 @@ int cggreaterthan(int r1, int r2);
 int cglessequal(int r1, int r2);
 
 int cggreaterequal(int r1, int r2);
-
-#endif //KERN_CG_H

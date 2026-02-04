@@ -2,12 +2,11 @@
 // Created by s chernyavskiy on 03.02.2026.
 //
 
-#ifndef KERN_GLOBAL_H
-#define KERN_GLOBAL_H
+#pragma once
 
 #include <stdio.h>
 
-#include "scanner/token.h"
+#include "internal/scanner/token.h"
 
 #ifndef extern_
 #define extern_ extern
@@ -23,11 +22,9 @@ extern_ int Line;
 extern_ int Putback;
 extern_ FILE *Infile;
 extern_ FILE *Outfile;
-extern_ struct token Token;
+extern_ token Token;
 extern_ char Text[TEXTLEN + 1];
 
 #define NSYMBOLS        1024
 extern_ struct symtable Gsym[NSYMBOLS];
-static int Globs = 0; 
-
-#endif //KERN_GLOBAL_H
+static int Globs = 0;

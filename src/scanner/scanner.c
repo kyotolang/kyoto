@@ -2,15 +2,15 @@
 // Created by s chernyavskiy on 03.02.2026.
 //
 
-#include <scanner/scanner.h>
+#include <internal/scanner/scanner.h>
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <global/global.h>
-#include <scanner/token.h>
+#include <internal/global/global.h>
+#include <internal/scanner/token.h>
 
 char *tokstr[] = {"+", "-", "*", "/", "intlit"};
 
@@ -27,7 +27,7 @@ static int chrpos(char *s, int c);
 static int keyword(char *s);
 
 void scanfile() {
-    struct token T;
+    token T;
 
     while (scan(&T)) {
         printf("Token %s", tokstr[T.token]);
@@ -37,7 +37,7 @@ void scanfile() {
     }
 }
 
-int scan(struct token *t) {
+int scan(token *t) {
     int c, tokentype;
 
     c = skip();
@@ -131,7 +131,8 @@ int scanindent(int c, char *buf, int lim) {
         if (lim - 1 == i) {
             printf("identifier is too long on line %d\n", Line);
             exit(1);
-        } else if (i < lim - 1) {
+        }
+        if (i < lim - 1) {
             buf[i++] = c;
         }
 
@@ -154,7 +155,7 @@ static int keyword(char *s) {
                 return (T_INT);
             break;
     }
-    return (0);
+    return 0;
 }
 
 static int next(void) {

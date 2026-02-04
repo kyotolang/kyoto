@@ -3,12 +3,12 @@
 #include <sys/errno.h>
 
 #define extern_
-#include <global/global.h>
+#include <internal/global/global.h>
 #undef extern_
 
-#include <scanner/scanner.h>
-#include <ast/ast.h>
-#include <statement/statement.h>
+#include <internal/scanner/scanner.h>
+#include <internal/parser/statement.h>
+#include <internal/cg/codegen.h>
 
 static void init(void) {
     Line = 1;

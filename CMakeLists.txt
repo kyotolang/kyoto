@@ -1,54 +1,175 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)
 
 set(PROJECT_NAME kern)
-
 project(${PROJECT_NAME} C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-# add_compile_options(-Wall -Wextra -Werror)
+add_compile_options(
+        -Wall
+        -Wextra
+        -Wno-unused-parameter
+        -g
+)
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 include(CTest)
 enable_testing()
 
-file(GLOB MODULE_DIRS CONFIGURE_DEPENDS
-        ${CMAKE_SOURCE_DIR}/src/*
+
+add_library(util STATIC
+        src/util/fatal.c
 )
 
-set(PROJECT_LIBS "")
+target_include_directories(util PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
 
-foreach(MODULE_PATH ${MODULE_DIRS})
-    if (IS_DIRECTORY ${MODULE_PATH})
+add_library(global STATIC
+        src/global/global.c
+)
 
-        get_filename_component(MODULE_NAME ${MODULE_PATH} NAME)
+target_include_directories(global PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
 
-        file(GLOB MODULE_SOURCES CONFIGURE_DEPENDS
-                ${MODULE_PATH}/*.c
-        )
+add_library(ast STATIC
+        src/ast/node.c
+        src/ast/interpret.c
+)
 
-        if (MODULE_SOURCES)
-            add_library(${MODULE_NAME}
-                    ${MODULE_SOURCES}
-            )
+target_include_directories(ast PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(ast PUBLIC util global)
 
-            target_include_directories(${MODULE_NAME}
-                    PUBLIC
-                    ${CMAKE_SOURCE_DIR}/include
-            )
+add_library(scanner STATIC
+        src/scanner/scanner.c
+)
 
-            list(APPEND PROJECT_LIBS ${MODULE_NAME})
-        endif()
-    endif()
-endforeach()
+target_include_directories(scanner PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(scanner PUBLIC util global)
+
+add_library(sym STATIC
+        src/sym/symbol.c
+)
+
+target_include_directories(sym PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(sym PUBLIC util global)
+
+add_library(parser_core STATIC
+        src/parser/parser.c
+        src/parser/match.c
+)
+
+add_library(parser_statements STATIC
+        src/parser/statement.c
+        src/parser/declaration.c
+        src/parser/print.c
+        src/parser/assignment.c
+)
+
+target_include_directories(parser_core PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
+target_include_directories(parser_statements PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(parser_core PUBLIC ast scanner sym util global)
+target_link_libraries(parser_statements PUBLIC parser_core ast scanner sym util global)
+
+add_library(generator STATIC
+        src/cg/codegen.c
+        src/cg/x86.c
+)
+
+target_include_directories(generator PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(generator PUBLIC ast sym util global)
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/src/runtime/runtime.c")
+    add_library(runtime STATIC
+            src/runtime/runtime.c
+    )
+    target_include_directories(runtime PUBLIC
+            ${CMAKE_SOURCE_DIR}/include
+    )
+endif()
 
 add_executable(kern
         src/main.c
 )
 
-target_link_libraries(kern
-        PRIVATE
-        ${PROJECT_LIBS}
+target_include_directories(kern PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
 )
 
-add_subdirectory(tests)
+target_link_libraries(kern
+        PRIVATE
+        parser_statements
+        parser_core
+        generator
+        scanner
+        sym
+        ast
+        util
+        global
+)
+
+if(TARGET runtime)
+    target_link_libraries(kern PRIVATE runtime global)
+endif()
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests")
+    add_subdirectory(tests)
+endif()
+
+install(TARGETS kern
+        RUNTIME DESTINATION bin
+)
+
+option(BUILD_TESTS "Build tests" ON)
+option(BUILD_EXAMPLES "Build examples" OFF)
+option(ENABLE_LLVM "Enable LLVM backend" OFF)
+
+if(BUILD_EXAMPLES AND EXISTS "${CMAKE_SOURCE_DIR}/examples")
+    add_subdirectory(examples)
+endif()
+
+if(ENABLE_LLVM)
+    find_package(LLVM REQUIRED CONFIG)
+    message(STATUS "Found LLVM ${LLVM_PACKAGE_VERSION}")
+
+    add_library(generator_llvm STATIC
+            src/cg/llvm.c
+    )
+
+    target_include_directories(generator_llvm PUBLIC
+            ${CMAKE_SOURCE_DIR}/include
+            ${LLVM_INCLUDE_DIRS}
+    )
+
+    target_link_libraries(generator_llvm PUBLIC ast util global)
+    target_link_libraries(generator_llvm PRIVATE ${LLVM_LIBRARIES})
+
+    target_link_libraries(generator PRIVATE generator_llvm)
+endif()
+
+message(STATUS "Kern Compiler Configuration:")
+message(STATUS "  Source directory: ${CMAKE_SOURCE_DIR}")
+message(STATUS "  Build directory: ${CMAKE_BINARY_DIR}")
+message(STATUS "  C Compiler: ${CMAKE_C_COMPILER}")
+message(STATUS "  Build type: ${CMAKE_BUILD_TYPE}")
+message(STATUS "  Build tests: ${BUILD_TESTS}")
+message(STATUS "  Build examples: ${BUILD_EXAMPLES}")
+message(STATUS "  LLVM backend: ${ENABLE_LLVM}")

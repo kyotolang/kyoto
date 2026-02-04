@@ -3,11 +3,11 @@
 #include <string.h>
 #include <assert.h>
 
-#include <scanner/scanner.h>
-#include <scanner/token.h>
+#include <internal/scanner/scanner.h>
+#include <internal/scanner/token.h>
 #include <sys/errno.h>
 
-#include <global/global.h>
+#include <internal/global/global.h>
 
 #ifndef TEST_SRC_DIR
 #define TEST_SRC_DIR "tests/scanner"
