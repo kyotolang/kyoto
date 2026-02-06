@@ -28,15 +28,13 @@ ast_node *primary(void) {
     switch (Token.token) {
         case T_INTLIT:
             n = make_leaf(A_INTLIT, Token.value);
-            scan(&Token);
-            return n;
+            break;
         case T_IDENT:
             id = findglob(Text);
             if (id == -1)
                 fprintf(stderr, "unknown variable %s\n", Text);
             n = make_leaf(A_IDENT, id);
-            scan(&Token);
-            return n;
+            break;
         case T_LPAREN:
             match(T_LPAREN, "(");
             n = binexpr(0);
@@ -45,6 +43,9 @@ ast_node *primary(void) {
         default:
             fatalf("syntax error on line %d\n", Line);
     }
+
+    scan(&Token);
+    return n;
 }
 
 // TODO: Think of a better name and better way to distinguish precedences.

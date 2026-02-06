@@ -5,7 +5,6 @@
 #include <internal/ast/ast.h>
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <internal/util/util.h>
 
 static char *astops[] = {"+", "-", "*", "/"};

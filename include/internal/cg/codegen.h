@@ -10,6 +10,8 @@ typedef struct generator generator;
 
 int gen_if_ast(ast_node *n);
 
+int gen_while_ast(ast_node *n);
+
 int genAST(ast_node *n, int reg, int parent_ast_op);
 
 void genpreamble();

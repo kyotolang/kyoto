@@ -11,7 +11,7 @@ typedef enum ast_node_kind {
     A_EQ, A_NE, A_LT, A_LE, A_GT, A_GE,
     A_INTLIT,
     A_IDENT, A_LVIDENT, A_ASSIGN,
-    A_GLUE, A_IF,
+    A_GLUE, A_IF, A_WHILE,
     A_PRINT,
 } ast_node_kind;
 

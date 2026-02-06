@@ -26,6 +26,9 @@ ast_node *compound_statement(void) {
             case T_IF:
                 tree = if_statement();
                 break;
+            case T_WHILE:
+                tree = while_statement();
+                break;
             case T_RBRACE:
                 match_rbrace();
                 return left;

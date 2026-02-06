@@ -1,0 +1,20 @@
+{
+    i32 i = 0;
+
+    while (i < 10) {
+        print(i);
+        i = i + 1;
+    }
+
+    i32 j = 5;
+
+    if (j > i) {
+        print(1);
+    } else {
+        print(2);
+    }
+
+    print(i == 10);
+
+    print(i);
+}

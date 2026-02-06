@@ -18,7 +18,7 @@ ast_node *assignment_statement(void) {
     match_ident();
 
     if ((id = findglob(Text)) == -1) {
-        fatalf("undeclared variable %s", Text);
+        fatalf("undeclared variable %s\n", Text);
     }
 
     right = make_leaf(A_LVIDENT, id);

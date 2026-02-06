@@ -19,6 +19,8 @@ int genAST(ast_node *n, int reg, int parent_ast_op) {
     switch (n->op) {
         case A_IF:
             return gen_if_ast(n);
+        case A_WHILE:
+            return gen_while_ast(n);
         case A_GLUE:
             genAST(n->left, NOREG, n->op);
             genfreeregs();
@@ -55,7 +57,7 @@ int genAST(ast_node *n, int reg, int parent_ast_op) {
         case A_GT:
         case A_LE:
         case A_GE:
-            if (parent_ast_op == A_IF) {
+            if (parent_ast_op == A_IF || parent_ast_op == A_WHILE) {
                 return cgcompare_and_jump(n->op, leftreg, rightreg, reg);
             }
 
@@ -92,6 +94,26 @@ int gen_if_ast(ast_node *n) {
         genfreeregs();
         cglabel(Lend);
     }
+
+    return NOREG;
+}
+
+int gen_while_ast(ast_node *n) {
+    int Lstart, Lend;
+
+    Lstart = label();
+    Lend = label();
+
+    cglabel(Lstart);
+
+    genAST(n->left, Lend, n->op);
+    genfreeregs();
+
+    genAST(n->right, NOREG, n->op);
+    genfreeregs();
+
+    cgjump(Lstart);
+    cglabel(Lend);
 
     return NOREG;
 }

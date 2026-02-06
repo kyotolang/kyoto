@@ -15,7 +15,7 @@
 #define TEXTLEN 512
 
 struct symtable {
-  char *name;
+    char *name;
 };
 
 extern_ int Line;

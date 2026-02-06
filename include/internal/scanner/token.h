@@ -20,15 +20,13 @@ typedef enum token_kind {
 
     // Comparison operators
     T_EQ, T_NE,
-    T_LT, T_LE,
-    T_GT, T_GE,
+    T_LT, T_GT,
+    T_LE, T_GE,
 
     T_INTLIT, T_SEMI, T_ASSIGN, T_IDENT,
+    T_LBRACE, T_RBRACE, T_LPAREN, T_RPAREN,
     // Keywords
-    T_PRINT, T_INT,
-
-    T_LBRACE, T_RBRACE,
-    T_LPAREN, T_RPAREN,
+    T_PRINT, T_INT, T_WHILE,
 
     T_IF, T_ELSE,
 } token_kind;

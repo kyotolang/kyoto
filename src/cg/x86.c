@@ -19,7 +19,7 @@ static char *breglist[4] = {"%r8b", "%r9b", "%r10b", "%r11b"};
 static char *cmplist[] =
         {"sete", "setne", "setl", "setg", "setle", "setge"};
 
-static char *invcmplist[] = {"jne", "je", "jle", "jge", "jl", "jg"};
+static char *invcmplist[] = {"jne", "je", "jge", "jle", "jg", "jl"};
 
 static int alloc_register(void);
 
