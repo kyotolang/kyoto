@@ -12,13 +12,13 @@
 #include <internal/scanner/scanner.h>
 #include <internal/scanner/token.h>
 #include <internal/sym/symbol.h>
+#include <internal/util/util.h>
 
 int arithop(int token) {
     if (token > T_EOF && token < T_INTLIT)
-        return (token);
+        return token;
 
-    fprintf(stderr, "unknown token in arithop() on line %d\n", Line);
-    exit(1);
+    fatalf("unknown token in arithop() on line %d\n", Line);
 }
 
 ast_node *primary(void) {
@@ -43,8 +43,7 @@ ast_node *primary(void) {
             match(T_RPAREN, ")");
             return n;
         default:
-            fprintf(stderr, "syntax error on line %d\n", Line);
-            exit(1);
+            fatalf("syntax error on line %d\n", Line);
     }
 }
 
@@ -60,8 +59,7 @@ static int opprec[] = {
 static int op_precedence(int token) {
     int prec = opprec[token];
     if (prec == 0) {
-        fprintf(stderr, "syntax error on line %d, token %d\n", Line, token);
-        exit(1);
+        fatalf("syntax error on line %d, token %d\n", Line, token);
     }
 
     return prec;
@@ -81,7 +79,7 @@ ast_node *binexpr(int prevtokprec) {
     while (op_precedence(token) > prevtokprec) {
         scan(&Token);
         right = binexpr(op_precedence(token));
-        left = make_node(arithop(token), left, right, 0);
+        left = make_node(arithop(token), left, NULL, right, 0);
 
         token = Token.token;
         if (token == T_SEMI || token == T_RPAREN || token == T_EOF)

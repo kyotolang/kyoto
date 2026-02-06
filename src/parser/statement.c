@@ -1,30 +1,48 @@
 #include <internal/parser/statement.h>
 
-#include <stdlib.h>
-
 #include <internal/global/global.h>
-#include <internal/parser/assignment.h>
-#include <internal/parser/declaration.h>
-#include <internal/parser/print.h>
+#include <internal/parser/match.h>
 #include <internal/scanner/token.h>
+#include <internal/util/util.h>
 
-void statements(void) {
+ast_node *compound_statement(void) {
+    ast_node *left = NULL;
+    ast_node *tree;
+
+    match_lbrace();
+
     while (1) {
         switch (Token.token) {
             case T_PRINT:
-                print_statement();
+                tree = print_statement();
                 break;
             case T_INT:
                 var_declaration();
+                tree = NULL;
                 break;
             case T_IDENT:
-                assignment_statement();
+                tree = assignment_statement();
                 break;
-            case T_EOF:
-                return;
+            case T_IF:
+                tree = if_statement();
+                break;
+            case T_RBRACE:
+                match_rbrace();
+                return left;
+            case T_LBRACE:
+                tree = compound_statement();
+                break;
             default:
-                printf("syntax error, token %d on line %d\n", Token.token, Line);
-                exit(1);
+                fatalf("syntax error, token %d on line %d\n", Token.token, Line);
+        }
+
+
+        if (tree) {
+            if (left == NULL) {
+                left = tree;
+            } else {
+                left = make_node(A_GLUE, left, NULL, tree, 0);
+            }
         }
     }
 }

@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <internal/util/util.h>
 
 static char *astops[] = {"+", "-", "*", "/"};
 
@@ -34,7 +35,6 @@ int interpretAST(ast_node *n) {
         case A_INTLIT:
             return n->v.intvalue;
         default:
-            fprintf(stderr, "unknown operator %d\n", n->op);
-            exit(1);
+            fatalf("unknown operator %d\n", n->op);
     }
 }

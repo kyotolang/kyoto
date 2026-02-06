@@ -4,19 +4,33 @@
 
 #include <internal/cg/codegen.h>
 
-#include <stdio.h>
-#include <stdlib.h>
-
-#include <internal/global/global.h>
 #include <internal/cg/cg.h>
+#include <internal/global/global.h>
+#include <internal/util/util.h>
 
-int genAST(ast_node *n, int reg) {
+static int label(void) {
+    static int id = 1;
+    return id++;
+}
+
+int genAST(ast_node *n, int reg, int parent_ast_op) {
     int leftreg, rightreg;
 
+    switch (n->op) {
+        case A_IF:
+            return gen_if_ast(n);
+        case A_GLUE:
+            genAST(n->left, NOREG, n->op);
+            genfreeregs();
+            genAST(n->right, NOREG, n->op);
+            genfreeregs();
+            return NOREG;
+    }
+
     if (n->left)
-        leftreg = genAST(n->left, -1);
+        leftreg = genAST(n->left, NOREG, n->op);
     if (n->right)
-        rightreg = genAST(n->right, leftreg);
+        rightreg = genAST(n->right, leftreg, n->op);
 
     switch (n->op) {
         case A_ADD:
@@ -36,32 +50,64 @@ int genAST(ast_node *n, int reg) {
         case A_ASSIGN:
             return rightreg;
         case A_EQ:
-            return cgequal(leftreg, rightreg);
         case A_NE:
-            return cgnotequal(leftreg, rightreg);
         case A_LT:
-            return cglessthan(leftreg, rightreg);
         case A_GT:
-            return cggreaterthan(leftreg, rightreg);
         case A_LE:
-            return cglessequal(leftreg, rightreg);
         case A_GE:
-            return cggreaterequal(leftreg, rightreg);
+            if (parent_ast_op == A_IF) {
+                return cgcompare_and_jump(n->op, leftreg, rightreg, reg);
+            }
+
+            return cgcompare_and_set(n->op, leftreg, rightreg);
+        case A_PRINT:
+            genprintint(leftreg);
+            genfreeregs();
+            return NOREG;
         default:
-            fprintf(stderr, "unknown operator %d\n", n->op);
-            exit(1);
+            fatalf("unknown operator %d\n", n->op);
     }
+}
+
+int gen_if_ast(ast_node *n) {
+    int Lfalse, Lend;
+
+    Lfalse = label();
+    if (n->right)
+        Lend = label();
+
+    genAST(n->left, Lfalse, n->op);
+    genfreeregs();
+
+    genAST(n->mid, NOREG, n->op);
+    genfreeregs();
+
+    if (n->right)
+        cgjump(Lend);
+
+    cglabel(Lfalse);
+
+    if (n->right) {
+        genAST(n->right, NOREG, n->op);
+        genfreeregs();
+        cglabel(Lend);
+    }
+
+    return NOREG;
 }
 
 void genpreamble() {
     cgpreamble();
 }
+
 void genpostamble() {
     cgpostamble();
 }
+
 void genfreeregs() {
     freeall_registers();
 }
+
 void genprintint(int reg) {
     cgprintint(reg);
 }

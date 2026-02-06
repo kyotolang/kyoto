@@ -4,5 +4,14 @@
 
 #pragma once
 
-void statements(void);
+#include <internal/ast/node.h>
 
+ast_node *compound_statement(void);
+
+ast_node *assignment_statement(void);
+
+void var_declaration(void);
+
+ast_node *print_statement(void);
+
+ast_node *if_statement(void);

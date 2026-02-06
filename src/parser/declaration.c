@@ -2,7 +2,7 @@
 // Created by chernyavskiy on 2/4/26.
 //
 
-#include <internal/parser/declaration.h>
+#include <internal/parser/statement.h>
 
 #include <string.h>
 
@@ -32,9 +32,9 @@ void var_declaration(void) {
 
         right = make_leaf(A_LVIDENT, id);
         left = binexpr(0);
-        tree = make_node(A_ASSIGN, left, right, 0);
+        tree = make_node(A_ASSIGN, left, NULL, right, 0);
 
-        genAST(tree, -1);
+        genAST(tree, -1, 0);
         genfreeregs();
     }
 

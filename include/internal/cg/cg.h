@@ -43,3 +43,11 @@ int cggreaterthan(int r1, int r2);
 int cglessequal(int r1, int r2);
 
 int cggreaterequal(int r1, int r2);
+
+void cglabel(int l);
+
+void cgjump(int l);
+
+int cgcompare_and_set(int ast_op, int r1, int r2);
+
+int cgcompare_and_jump(int ast_op, int r1, int r2, int label);

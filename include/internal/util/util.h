@@ -4,4 +4,4 @@
 
 #pragma once
 
-void fatal(const char *msg, const char* arg);
+void fatalf(const char *msg, ...);

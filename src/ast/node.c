@@ -6,16 +6,17 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <internal/util/util.h>
 
-ast_node *make_node(int op, ast_node *left, ast_node *right, int value) {
+ast_node *make_node(int op, ast_node *left, ast_node *mid, ast_node *right, int value) {
     ast_node *n = malloc(sizeof(ast_node));
     if (n == NULL) {
-        fprintf(stderr, "unable to malloc in make_node\n");
-        exit(1);
+        fatalf("unable to malloc in make_node\n");
     }
 
     n->op = op;
     n->left = left;
+    n->mid = mid;
     n->right = right;
     n->v.intvalue = value;
 
@@ -23,9 +24,9 @@ ast_node *make_node(int op, ast_node *left, ast_node *right, int value) {
 }
 
 ast_node *make_leaf(int op, int value) {
-    return make_node(op, NULL, NULL, value);
+    return make_node(op, NULL, NULL, NULL, value);
 }
 
 ast_node *make_unary(int op, ast_node *left, int value) {
-    return make_node(op, left, NULL, value);
+    return make_node(op, left, NULL, NULL, value);
 }

@@ -1,0 +1,10 @@
+{
+    i32 x = 5;
+    i32 y = 2;
+
+    if (x > y) {
+        print(1);
+    } else {
+        print(2);
+    }
+}

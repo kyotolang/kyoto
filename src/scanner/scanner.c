@@ -11,6 +11,7 @@
 
 #include <internal/global/global.h>
 #include <internal/scanner/token.h>
+#include <internal/util/util.h>
 
 char *tokstr[] = {"+", "-", "*", "/", "intlit"};
 
@@ -79,8 +80,7 @@ int scan(token *t) {
             if ((c = next()) == '=') {
                 t->token = T_NE;
             } else {
-                printf("bad character %c on line %d\n", c, Line);
-                exit(1);
+                fatalf("bad character %c on line %d\n", c, Line);
             }
             break;
         case '<':
@@ -98,6 +98,12 @@ int scan(token *t) {
                 putback(c);
                 t->token = T_GT;
             }
+            break;
+        case '{':
+            t->token = T_LBRACE;
+            break;
+        case '}':
+            t->token = T_RBRACE;
             break;
         default:
             if (isdigit(c)) {
@@ -117,8 +123,7 @@ int scan(token *t) {
                 break;
             }
 
-            printf("bad character %c on line %d\n", c, Line);
-            exit(1);
+            fatalf("bad character %c on line %d\n", c, Line);
     }
 
     return 1;
@@ -129,8 +134,7 @@ int scanindent(int c, char *buf, int lim) {
 
     while (isalpha(c) || isdigit(c) || '_' == c) {
         if (lim - 1 == i) {
-            printf("identifier is too long on line %d\n", Line);
-            exit(1);
+            fatalf("identifier is too long on line %d\n", Line);
         }
         if (i < lim - 1) {
             buf[i++] = c;
@@ -146,13 +150,19 @@ int scanindent(int c, char *buf, int lim) {
 
 static int keyword(char *s) {
     switch (*s) {
-        case 'p':
-            if (!strcmp(s, "print"))
-                return (T_PRINT);
+        case 'e':
+            if (!strcmp(s, "else"))
+                return T_ELSE;
             break;
         case 'i':
+            if (!strcmp(s, "if"))
+                return T_IF;
             if (!strcmp(s, "i32"))
-                return (T_INT);
+                return T_INT;
+            break;
+        case 'p':
+            if (!strcmp(s, "print"))
+                return T_PRINT;
             break;
     }
     return 0;

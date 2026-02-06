@@ -4,14 +4,22 @@
 
 #include <internal/cg/cg.h>
 
+#include <errno.h>
 #include <stdio.h>
-#include <stdlib.h>
+#include <string.h>
+#include <internal/ast/node.h>
 
 #include <internal/global/global.h>
+#include <internal/util/util.h>
 
 static int freereg[4];
 static char *reglist[4] = {"%r8", "%r9", "%r10", "%r11"};
 static char *breglist[4] = {"%r8b", "%r9b", "%r10b", "%r11b"};
+
+static char *cmplist[] =
+        {"sete", "setne", "setl", "setg", "setle", "setge"};
+
+static char *invcmplist[] = {"jne", "je", "jle", "jge", "jl", "jg"};
 
 static int alloc_register(void);
 
@@ -69,14 +77,12 @@ static int alloc_register(void) {
             return i;
         }
     }
-    fprintf(stderr, "Out of registers!\n");
-    exit(1);
+    fatalf("out of registers!\n");
 }
 
 static void free_register(int reg) {
     if (freereg[reg] != 0) {
-        fprintf(stderr, "Error trying to free register %d\n", reg);
-        exit(1);
+        fatalf("error trying to free register %d : %s\n", reg, strerror(errno));
     }
     freereg[reg] = 1;
 }
@@ -152,9 +158,38 @@ static int cgcompare(int r1, int r2, char *how) {
     return r2;
 }
 
+int cgcompare_and_set(int ast_op, int r1, int r2) {
+    if (ast_op < A_EQ || ast_op > A_GE)
+        fatalf("bad ast_op in cgcompare_and_set()");
+
+    fprintf(Outfile, "\tcmpq\t%s, %s\n", reglist[r2], reglist[r1]);
+    fprintf(Outfile, "\t%s\t%s\n", cmplist[ast_op - A_EQ], breglist[r2]);
+    fprintf(Outfile, "\tmovzbq\t%s, %s\n", breglist[r2], reglist[r2]);
+    free_register(r1);
+    return r2;
+}
+
+int cgcompare_and_jump(int ast_op, int r1, int r2, int label) {
+    if (ast_op < A_EQ || ast_op > A_GE)
+        fatalf("bad ast_op in cgcompare_and_set()");
+
+    fprintf(Outfile, "\tcmpq\t%s, %s\n", reglist[r2], reglist[r1]);
+    fprintf(Outfile, "\t%s\tL%d\n", invcmplist[ast_op - A_EQ], label);
+    freeall_registers();
+    return NOREG;
+}
+
 int cgequal(int r1, int r2) { return (cgcompare(r1, r2, "sete")); }
 int cgnotequal(int r1, int r2) { return (cgcompare(r1, r2, "setne")); }
 int cglessthan(int r1, int r2) { return (cgcompare(r1, r2, "setl")); }
 int cggreaterthan(int r1, int r2) { return (cgcompare(r1, r2, "setg")); }
 int cglessequal(int r1, int r2) { return (cgcompare(r1, r2, "setle")); }
 int cggreaterequal(int r1, int r2) { return (cgcompare(r1, r2, "setge")); }
+
+void cglabel(int l) {
+    fprintf(Outfile, "L%d:\n", l);
+}
+
+void cgjump(int l) {
+    fprintf(Outfile, "\tjmp\tL%d\n", l);
+}

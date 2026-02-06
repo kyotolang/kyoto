@@ -6,9 +6,10 @@
 #include <internal/global/global.h>
 #undef extern_
 
-#include <internal/scanner/scanner.h>
-#include <internal/parser/statement.h>
 #include <internal/cg/codegen.h>
+#include <internal/parser/statement.h>
+#include <internal/scanner/scanner.h>
+#include <internal/util/util.h>
 
 static void init(void) {
     Line = 1;
@@ -17,26 +18,26 @@ static void init(void) {
 
 int main(int argc, char **argv) {
     if (argc != 2) {
-        printf("usage: %s <file>\n", argv[0]);
-        exit(1);
+        fatalf("usage: %s <file>\n", argv[0]);
     }
 
     init();
 
+    ast_node *tree;
+
     if ((Infile = fopen(argv[1], "r")) == NULL) {
-        fprintf(stderr, "unable to open file %s: %s\n", argv[1], strerror(errno));
-        exit(1);
+        fatalf("unable to open file '%s': %s\n", argv[1], strerror(errno));
     }
 
     if ((Outfile = fopen("out.s", "w")) == NULL) {
-        fprintf(stderr, "unable to create out.s: %s\n", strerror(errno));
-        exit(1);
+        fatalf("unable to create 'out.s': %s\n", strerror(errno));
     }
 
 
     scan(&Token);
     genpreamble();
-    statements();
+    tree = compound_statement();
+    genAST(tree, NOREG, 0);
     genpostamble();
 
     fclose(Outfile);

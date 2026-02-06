@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <internal/global/global.h>
+#include <internal/util/util.h>
 
 int findglob(char *s) {
     for (int i = 0; i < Globs; i++) {
@@ -17,11 +18,10 @@ int newglob(void) {
     int p;
 
     if ((p = Globs++) >= NSYMBOLS) {
-        printf("too many global symbols: %d", Globs);
-        exit(1);
+        fatalf("too many global symbols: %d", Globs);
     }
 
-    return (p);
+    return p;
 }
 
 int addglob(char *name) {

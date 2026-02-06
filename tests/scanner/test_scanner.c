@@ -8,6 +8,7 @@
 #include <sys/errno.h>
 
 #include <internal/global/global.h>
+#include <internal/util/util.h>
 
 #ifndef TEST_SRC_DIR
 #define TEST_SRC_DIR "tests/scanner"
@@ -62,13 +63,12 @@ int main(int argc, char *argv[]) {
 
         snprintf(path, sizeof(path), "%s/%s", TEST_SRC_DIR, tests[i].file);
         if ((Infile = fopen(path, "r")) == NULL) {
-            fprintf(stderr, "unable to open file %s: %s\n", path, strerror(errno));
-            exit(1);
+            fatalf("unable to open file %s: %s\n", path, strerror(errno));
         }
 
         init();
 
-        struct token t;
+        token t;
         int idx = 0;
         while (scan(&t)) {
             assert(idx < tests[i].token_count);

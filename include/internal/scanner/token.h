@@ -27,5 +27,8 @@ typedef enum token_kind {
     // Keywords
     T_PRINT, T_INT,
 
+    T_LBRACE, T_RBRACE,
     T_LPAREN, T_RPAREN,
+
+    T_IF, T_ELSE,
 } token_kind;
