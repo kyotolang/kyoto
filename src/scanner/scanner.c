@@ -105,6 +105,13 @@ int scan(token *t) {
         case '}':
             t->token = T_RBRACE;
             break;
+        case '.':
+            if ((c = next()) == '.') {
+                t->token = T_DOTDOT;
+            } else {
+                fatalf("bad character %c on line %d, expected '..'\n", c, Line);
+            }
+            break;
         default:
             if (isdigit(c)) {
                 t->value = scanint(c);
@@ -159,6 +166,8 @@ static int keyword(char *s) {
                 return T_IF;
             if (!strcmp(s, "i32"))
                 return T_INT;
+            if (!strcmp(s, "in"))
+                return T_IN;
             break;
         case 'p':
             if (!strcmp(s, "print"))
@@ -167,6 +176,14 @@ static int keyword(char *s) {
         case 'w':
             if (!strcmp(s, "while"))
                 return T_WHILE;
+            break;
+        case 'f':
+            if (!strcmp(s, "for"))
+                return T_FOR;
+            break;
+        case 's':
+            if (!strcmp(s, "step"))
+                return T_STEP;
             break;
     }
     return 0;

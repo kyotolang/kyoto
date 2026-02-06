@@ -17,6 +17,11 @@ int genAST(ast_node *n, int reg, int parent_ast_op) {
     int leftreg, rightreg;
 
     switch (n->op) {
+        case A_ASSIGN: {
+            int r = genAST(n->right, NOREG, n->op);
+            genAST(n->left, r, n->op);
+            return r;
+        }
         case A_IF:
             return gen_if_ast(n);
         case A_WHILE:
@@ -49,8 +54,6 @@ int genAST(ast_node *n, int reg, int parent_ast_op) {
             return cgloadglob(Gsym[n->v.id].name);
         case A_LVIDENT:
             return cgstorglob(reg, Gsym[n->v.id].name);
-        case A_ASSIGN:
-            return rightreg;
         case A_EQ:
         case A_NE:
         case A_LT:

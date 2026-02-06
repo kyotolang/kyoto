@@ -35,6 +35,9 @@ ast_node *compound_statement(void) {
             case T_LBRACE:
                 tree = compound_statement();
                 break;
+            case T_FOR:
+                tree = for_statement();
+                break;
             default:
                 fatalf("syntax error, token %d on line %d\n", Token.token, Line);
         }

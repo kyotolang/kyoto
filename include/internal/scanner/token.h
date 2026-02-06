@@ -29,4 +29,6 @@ typedef enum token_kind {
     T_PRINT, T_INT, T_WHILE,
 
     T_IF, T_ELSE,
+
+    T_FOR, T_IN, T_DOTDOT, T_STEP,
 } token_kind;

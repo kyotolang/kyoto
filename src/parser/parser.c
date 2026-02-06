@@ -74,7 +74,7 @@ ast_node *binexpr(int prevtokprec) {
     left = primary();
 
     token = Token.token;
-    if (token == T_SEMI || token == T_RPAREN || token == T_EOF)
+    if (token == T_SEMI || token == T_RPAREN || token == T_EOF || token == T_IN || token == T_DOTDOT || token == T_STEP)
         return left;
 
     while (op_precedence(token) > prevtokprec) {

@@ -19,7 +19,17 @@ static char *breglist[4] = {"%r8b", "%r9b", "%r10b", "%r11b"};
 static char *cmplist[] =
         {"sete", "setne", "setl", "setg", "setle", "setge"};
 
-static char *invcmplist[] = {"jne", "je", "jge", "jle", "jg", "jl"};
+const char *invjump(int op) {
+    switch (op) {
+        case A_EQ: return "jne";
+        case A_NE: return "je";
+        case A_LT: return "jge";
+        case A_LE: return "jg";
+        case A_GT: return "jle";
+        case A_GE: return "jl";
+        default: fatalf("bad compare op");
+    }
+}
 
 static int alloc_register(void);
 
@@ -124,6 +134,11 @@ void cgpostamble() {
 }
 
 int cgloadglob(char *identifier) {
+    if (identifier == NULL) {
+        fprintf(stderr, "ERROR: NULL identifier in cgloadglob!\n");
+        identifier = "temp_i";
+    }
+
     int r = alloc_register();
 
     fprintf(Outfile, "\tmovq\t%s(\%%rip), %s\n", identifier, reglist[r]);
@@ -174,7 +189,7 @@ int cgcompare_and_jump(int ast_op, int r1, int r2, int label) {
         fatalf("bad ast_op in cgcompare_and_set()");
 
     fprintf(Outfile, "\tcmpq\t%s, %s\n", reglist[r2], reglist[r1]);
-    fprintf(Outfile, "\t%s\tL%d\n", invcmplist[ast_op - A_EQ], label);
+    fprintf(Outfile, "\t%s\tL%d\n", invjump(ast_op), label);
     freeall_registers();
     return NOREG;
 }

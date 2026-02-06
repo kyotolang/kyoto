@@ -77,6 +77,7 @@ add_library(parser_statements STATIC
         src/parser/assignment.c
         src/parser/if_statement.c
         src/parser/while_statement.c
+        src/parser/for_statement.c
 )
 
 target_include_directories(parser_core PUBLIC
