@@ -32,6 +32,11 @@ int genAST(ast_node *n, int reg, int parent_ast_op) {
             genAST(n->right, NOREG, n->op);
             genfreeregs();
             return NOREG;
+        case A_FUNCTION:
+            cgfuncpreamble(Gsym[n->v.id].name);
+            genAST(n->left, NOREG, n->op);
+            cgfuncpostamble();
+            return NOREG;
     }
 
     if (n->left)

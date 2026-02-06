@@ -13,6 +13,7 @@ typedef enum ast_node_kind {
     A_IDENT, A_LVIDENT, A_ASSIGN,
     A_GLUE, A_IF, A_WHILE,
     A_PRINT,
+    A_FUNCTION,
 } ast_node_kind;
 
 typedef struct ast_node ast_node;
@@ -27,6 +28,8 @@ struct ast_node {
         int intvalue;
         int id;
     } v;
+
+    int type;
 };
 
 ast_node *make_node(int op, ast_node *left, ast_node *mid, ast_node *right, int value);
@@ -34,3 +37,5 @@ ast_node *make_node(int op, ast_node *left, ast_node *mid, ast_node *right, int 
 ast_node *make_leaf(int op, int value);
 
 ast_node *make_unary(int op, ast_node *left, int value);
+
+ast_node *make_function_node(ast_node *body, int name, int return_type);

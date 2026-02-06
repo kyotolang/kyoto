@@ -165,7 +165,7 @@ static int keyword(char *s) {
             if (!strcmp(s, "if"))
                 return T_IF;
             if (!strcmp(s, "i32"))
-                return T_INT;
+                return T_I32;
             if (!strcmp(s, "in"))
                 return T_IN;
             break;
@@ -180,6 +180,8 @@ static int keyword(char *s) {
         case 'f':
             if (!strcmp(s, "for"))
                 return T_FOR;
+            if (!strcmp(s, "function"))
+                return T_FUNCTION;
             break;
         case 's':
             if (!strcmp(s, "step"))

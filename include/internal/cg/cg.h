@@ -18,6 +18,10 @@ void cgprintint(int r);
 
 void cgpreamble(void);
 
+void cgfuncpostamble();
+
+void cgfuncpreamble(char *name);
+
 void cgpostamble(void);
 
 void freeall_registers(void);

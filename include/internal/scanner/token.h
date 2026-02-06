@@ -26,9 +26,18 @@ typedef enum token_kind {
     T_INTLIT, T_SEMI, T_ASSIGN, T_IDENT,
     T_LBRACE, T_RBRACE, T_LPAREN, T_RPAREN,
     // Keywords
-    T_PRINT, T_INT, T_WHILE,
+    T_PRINT, T_I32, T_WHILE,
 
     T_IF, T_ELSE,
 
     T_FOR, T_IN, T_DOTDOT, T_STEP,
+
+    T_FUNCTION, T_ARROW,
+
+    T_VOID,
 } token_kind;
+
+typedef enum {
+    TYPE_VOID = 0,
+    TYPE_I32,
+} type_t;

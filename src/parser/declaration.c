@@ -18,7 +18,7 @@ void var_declaration(void) {
     ast_node *left, *right, *tree;
     int id;
 
-    match(T_INT, "i32");
+    match(T_I32, "i32");
     match_ident();
 
     char *varname = strdup(Text);

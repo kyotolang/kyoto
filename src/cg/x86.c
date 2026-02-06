@@ -99,30 +99,32 @@ static void free_register(int reg) {
 
 void cgpreamble() {
     freeall_registers();
-    fputs(
-        "\t.text\n"
-        ".LC0:\n"
-        "\t.string\t\"%d\\n\"\n"
-        "printint:\n"
-        "\tpushq\t%rbp\n"
-        "\tmovq\t%rsp, %rbp\n"
-        "\tsubq\t$16, %rsp\n"
-        "\tmovl\t%edi, -4(%rbp)\n"
-        "\tmovl\t-4(%rbp), %eax\n"
-        "\tmovl\t%eax, %esi\n"
-        "\tleaq	.LC0(%rip), %rdi\n"
-        "\tmovl	$0, %eax\n"
-        "\tcall	printf@PLT\n"
-        "\tnop\n"
-        "\tleave\n"
-        "\tret\n"
-        "\n"
-        "\t.globl\tmain\n"
-        "\t.type\tmain, @function\n"
-        "main:\n"
-        "\tpushq\t%rbp\n"
-        "\tmovq	%rsp, %rbp\n",
-        Outfile);
+    fputs("\t.text\n"
+          ".LC0:\n"
+          "\t.string\t\"%d\\n\"\n"
+          "printint:\n"
+          "\tpushq\t%rbp\n"
+          "\tmovq\t%rsp, %rbp\n"
+          "\tsubq\t$16, %rsp\n"
+          "\tmovl\t%edi, -4(%rbp)\n"
+          "\tmovl\t-4(%rbp), %eax\n"
+          "\tmovl\t%eax, %esi\n"
+          "\tleaq	.LC0(%rip), %rdi\n"
+          "\tmovl	$0, %eax\n"
+          "\tcall	printf@PLT\n" "\tnop\n" "\tleave\n" "\tret\n" "\n", Outfile);
+}
+
+void cgfuncpreamble(char *name) {
+    fprintf(Outfile,
+            "\t.text\n"
+            "\t.globl\t%s\n"
+            "\t.type\t%s, @function\n"
+            "%s:\n" "\tpushq\t%%rbp\n"
+            "\tmovq\t%%rsp, %%rbp\n", name, name, name);
+}
+
+void cgfuncpostamble() {
+    fputs("\tmovl $0, %eax\n" "\tpopq     %rbp\n" "\tret\n", Outfile);
 }
 
 void cgpostamble() {

@@ -30,3 +30,12 @@ ast_node *make_leaf(int op, int value) {
 ast_node *make_unary(int op, ast_node *left, int value) {
     return make_node(op, left, NULL, NULL, value);
 }
+
+ast_node *make_function_node(ast_node *body, int name, int return_type) {
+    ast_node *n = malloc(sizeof(*n));
+    n->op = A_FUNCTION;
+    n->left = body;
+    n->v.id = name;
+    n->type = return_type;
+    return n;
+}

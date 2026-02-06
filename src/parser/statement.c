@@ -5,50 +5,42 @@
 #include <internal/scanner/token.h>
 #include <internal/util/util.h>
 
+ast_node *single_statement(void) {
+    switch (Token.token) {
+        case T_PRINT:
+            return print_statement();
+        case T_I32:
+            var_declaration();
+            return NULL;
+        case T_IDENT:
+            return assignment_statement();
+        case T_IF:
+            return if_statement();
+        case T_WHILE:
+            return while_statement();
+        case T_FOR:
+            return for_statement();
+        default:
+            fatalf("syntax error, token %d on line %d\n", Token.token, Line);
+    }
+}
+
 ast_node *compound_statement(void) {
     ast_node *left = NULL;
     ast_node *tree;
 
     match_lbrace();
 
-    while (1) {
-        switch (Token.token) {
-            case T_PRINT:
-                tree = print_statement();
-                break;
-            case T_INT:
-                var_declaration();
-                tree = NULL;
-                break;
-            case T_IDENT:
-                tree = assignment_statement();
-                break;
-            case T_IF:
-                tree = if_statement();
-                break;
-            case T_WHILE:
-                tree = while_statement();
-                break;
-            case T_RBRACE:
-                match_rbrace();
-                return left;
-            case T_LBRACE:
-                tree = compound_statement();
-                break;
-            case T_FOR:
-                tree = for_statement();
-                break;
-            default:
-                fatalf("syntax error, token %d on line %d\n", Token.token, Line);
-        }
+    while (Token.token != T_RBRACE) {
+        tree = single_statement();
 
-
-        if (tree) {
-            if (left == NULL) {
+        if (tree != NULL) {
+            if (left == NULL)
                 left = tree;
-            } else {
+            else
                 left = make_node(A_GLUE, left, NULL, tree, 0);
-            }
         }
     }
+    match_rbrace();
+    return left;
 }

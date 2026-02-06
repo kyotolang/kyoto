@@ -26,7 +26,7 @@ ast_node *for_statement(void) {
     match(T_FOR, "for");
     match_lparen();
 
-    if (Token.token != T_INT) {
+    if (Token.token != T_I32) {
         fatalf("expected type declaration after 'for', got %s on line %d\n",
                Text, Line);
     }
