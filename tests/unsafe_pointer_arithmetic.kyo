@@ -1,0 +1,7 @@
+function advance(bytes: *u8) -> *u8 {
+    return bytes + 1;
+}
+
+function main() -> i64 {
+    return 0;
+}

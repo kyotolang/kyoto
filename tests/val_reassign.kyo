@@ -1,0 +1,5 @@
+function main() -> i64 {
+    val answer = 42;
+    answer = 43;
+    return answer;
+}

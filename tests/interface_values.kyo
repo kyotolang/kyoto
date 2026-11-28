@@ -1,0 +1,21 @@
+interface counter {
+    function get() -> i64;
+    function add(i64) -> i64;
+}
+struct tally { value: i64; }
+function (self: *tally) get() -> i64 { return self.value; }
+function (self: *tally) add(delta: i64) -> i64 {
+    self.value = self.value + delta;
+    return self.value;
+}
+function use(value: counter) -> i64 { return value.add(4) + value.get(); }
+function main() -> i64 {
+    var item = tally{ value: 3 };
+    var current: counter = &item;
+    if (current.get() != 3) { return 1; }
+    if (use(current) != 14) { return 2; }
+    if (item.value != 7) { return 3; }
+    var absent: counter = null;
+    if (absent != null) { return 4; }
+    return 0;
+}

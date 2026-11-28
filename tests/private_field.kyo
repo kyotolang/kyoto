@@ -1,0 +1,4 @@
+function main() -> i64 {
+    val text = "hello";
+    return text.length;
+}

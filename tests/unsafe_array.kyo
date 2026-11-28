@@ -1,0 +1,21 @@
+struct box { value: i64; }
+
+function main() -> i64 {
+    unsafe {
+        var values = array<i64>(3);
+        values[0] = 7;
+        values[1] = values[0] + 2;
+        if (values.length != 3 || values[1] != 9) { return 1; }
+
+        var items = array<box>(2);
+        items[0] = box{value: 12};
+        val copy = items[0];
+        items[0] = box{value: 13};
+        if (copy.value != 12 || items[0].value != 13) { return 2; }
+
+        var flags = array<bool>(1);
+        flags[0] = true;
+        if (!flags[0]) { return 3; }
+    }
+    return 0;
+}

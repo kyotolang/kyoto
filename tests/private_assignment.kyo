@@ -1,0 +1,5 @@
+function main() -> i64 {
+    var text = "hello";
+    text.length = 0;
+    return 0;
+}

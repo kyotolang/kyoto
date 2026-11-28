@@ -1,0 +1,15 @@
+struct box<T> { value: T; }
+struct pair<A, B> { left: A; right: B; }
+
+function main() -> i64 {
+    val first = box<i64>{ value: 9 };
+    val second = pair<bool, box<i64>>{ left: true, right: first };
+    if (second.left != true) { return 1; }
+    if (second.right.value != 9) { return 2; }
+    unsafe {
+        val storage = array<box<i64>>(2);
+        storage[0] = first;
+        if (storage[0].value != 9) { return 3; }
+    }
+    return 0;
+}

@@ -1,0 +1,8 @@
+function first() -> i64 {
+    var a: i64 = "bad";
+    var b: i64 = "also bad";
+    return 0;
+}
+
+function broken(value: missing) -> i64 { return 0; }
+function broken() -> i64 { return "bad again"; }

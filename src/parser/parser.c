@@ -1,91 +1,731 @@
-//
-// Created by s chernyavskiy on 03.02.2026.
-//
-
 #include <internal/parser/parser.h>
-
 #include <stdlib.h>
-
-#include <internal/ast/node.h>
+#include <string.h>
 #include <internal/global/global.h>
 #include <internal/parser/match.h>
+#include <internal/parser/module.h>
 #include <internal/scanner/scanner.h>
 #include <internal/scanner/token.h>
 #include <internal/sym/symbol.h>
 #include <internal/util/util.h>
 
-int arithop(int token) {
-    if (token > T_EOF && token < T_INTLIT)
-        return token;
-
-    fatalf("unknown token in arithop() on line %d\n", Line);
+int arithop(int token)
+{
+    switch (token)
+    {
+    case T_PLUS:
+        return A_ADD;
+    case T_MINUS:
+        return A_SUBTRACT;
+    case T_STAR:
+        return A_MULTIPLY;
+    case T_SLASH:
+        return A_DIVIDE;
+    case T_PERCENT:
+        return A_MODULO;
+    case T_EQ:
+        return A_EQ;
+    case T_NE:
+        return A_NE;
+    case T_LT:
+        return A_LT;
+    case T_LE:
+        return A_LE;
+    case T_GT:
+        return A_GT;
+    case T_GE:
+        return A_GE;
+    default:
+        fatalf("unknown binary operator on line %d\n", Line);
+    }
 }
 
-ast_node *primary(void) {
-    ast_node *n;
-    int id;
-
-    switch (Token.token) {
-        case T_INTLIT:
-            n = make_leaf(A_INTLIT, Token.value);
-            break;
-        case T_IDENT:
-            id = findglob(Text);
-            if (id == -1)
-                fprintf(stderr, "unknown variable %s\n", Text);
-            n = make_leaf(A_IDENT, id);
-            break;
-        case T_LPAREN:
-            match(T_LPAREN, "(");
-            n = binexpr(0);
-            match(T_RPAREN, ")");
-            return n;
-        default:
-            fatalf("syntax error on line %d\n", Line);
+static int precedence(int t)
+{
+    switch (t)
+    {
+    case T_OR:
+        return 1;
+    case T_AND:
+        return 2;
+    case T_EQ:
+    case T_NE:
+        return 3;
+    case T_LT:
+    case T_LE:
+    case T_GT:
+    case T_GE:
+        return 4;
+    case T_PLUS:
+    case T_MINUS:
+        return 5;
+    case T_STAR:
+    case T_SLASH:
+    case T_PERCENT:
+        return 6;
+    default:
+        return 0;
     }
+}
 
+static ast_node *args_until(int end)
+{
+    ast_node *args = NULL;
+    if (Token.token == end)
+        return NULL;
+    for (;;)
+    {
+        ast_node *arg = binexpr(0);
+        args = args ? make_node(A_GLUE, args, NULL, arg, 0) : arg;
+        if (Token.token != T_COMMA)
+            break;
+        scan(&Token);
+    }
+    return args;
+}
+
+static int argument_count(ast_node *args)
+{
+    if (!args)
+        return 0;
+    if (args->op == A_GLUE)
+        return argument_count(args->left) + argument_count(args->right);
+    return 1;
+}
+
+static ast_node *enum_member(int id)
+{
+    match(T_SCOPE, "::");
+    if (Token.token != T_IDENT)
+        fatalf("enum variant expected on line %d\n", Line);
+    int value = enum_variant_value(id, Text);
+    if (value < 0)
+        fatalf("unknown variant %s in %s on line %d\n", Text, Gsym[id].name, Line);
     scan(&Token);
+    return make_typed_leaf(A_INTLIT, value, TYPE_ENUM_BASE + id);
+}
+
+static ast_node *union_member(int id)
+{
+    match(T_SCOPE, "::");
+    if (Token.token != T_IDENT)
+        fatalf("union variant expected on line %d\n", Line);
+    int variant = union_variant(id, Text);
+    if (variant < 0)
+        fatalf("unknown variant %s in %s on line %d\n", Text, Gsym[id].name, Line);
+    scan(&Token);
+    match(T_LPAREN, "(");
+    int payload_type = union_variant_type(id, variant);
+    ast_node *payload = NULL;
+    if (payload_type != TYPE_VOID)
+    {
+        payload = binexpr(0);
+        if (!type_compatible(payload_type, payload->type))
+            fatalf("union variant payload expects %s, got %s on line %d\n",
+                   type_name(payload_type), type_name(payload->type), Line);
+    }
+    match(T_RPAREN, ")");
+    return make_typed_node(A_UNIONNEW, payload, NULL, NULL, variant, TYPE_UNION_BASE + id);
+}
+
+ast_node *coerce_interface(ast_node *value, int expected)
+{
+    if (is_interface(expected) && value->type != expected && value->type != TYPE_NULL)
+        return make_typed_node(A_INTERFACEBOX, value, NULL, NULL, expected - TYPE_INTERFACE_BASE, expected);
+    return value;
+}
+
+static void check_arg_type(ast_node **argument, int expected, int index, const char *name)
+{
+    ast_node *arg = *argument;
+    int actual = arg->type;
+    int string_id = findglob("std__string__string");
+    if (string_id >= 0 && expected == TYPE_STRUCT_BASE + string_id &&
+        (actual == TYPE_I64 || actual == TYPE_I32 || actual == TYPE_U8))
+    {
+        const char *converter = actual == TYPE_I64 ? "std__string__from_i64" : actual == TYPE_I32 ? "std__string__from_i32"
+                                                                                                  : "std__string__from_u8";
+        int converter_id = findglob((char *)converter);
+        if (converter_id < 0)
+            fatalf("missing string converter %s\n", converter);
+        *argument = make_typed_node(A_FUNCCALL, arg, NULL, NULL, converter_id, expected);
+        return;
+    }
+    if (!type_compatible(expected, actual))
+    {
+        diagnostic_at(arg->span);
+        fatalf("argument %d to %s expects %s, got %s on line %d\n",
+               index + 1, name, type_name(expected), type_name(actual), Line);
+    }
+    *argument = coerce_interface(*argument, expected);
+}
+
+static void check_arg(ast_node **argument, int id, int *position)
+{
+    ast_node *arg = *argument;
+    if (arg->op == A_GLUE)
+    {
+        check_arg(&arg->left, id, position);
+        check_arg(&arg->right, id, position);
+        return;
+    }
+    int index = (*position)++;
+    if (index >= Gsym[id].nparams)
+    {
+        diagnostic_at(arg->span);
+        fatalf("too many arguments to %s on line %d\n", Gsym[id].name, Line);
+    }
+    check_arg_type(argument, Gsym[id].param_types[index], index, Gsym[id].name);
+}
+
+static void check_value_args(ast_node **argument, int type, int *position)
+{
+    ast_node *arg = *argument;
+    if (arg->op == A_GLUE)
+    {
+        check_value_args(&arg->left, type, position);
+        check_value_args(&arg->right, type, position);
+        return;
+    }
+    int index = (*position)++;
+    if (index >= function_param_count(type))
+        fatalf("too many function value arguments on line %d\n", Line);
+    check_arg_type(argument, function_param_type(type, index), index, "function value");
+}
+
+ast_node *valuecall(ast_node *callee)
+{
+    int type = callee->type;
+    if (!is_function_type(type))
+        fatalf("call target is not a function value on line %d\n", Line);
+    if (function_is_unsafe(type) && !UnsafeDepth)
+        fatalf("call to unsafe function value requires unsafe on line %d\n", Line);
+    match(T_LPAREN, "(");
+    ast_node *args = args_until(T_RPAREN);
+    int count = 0;
+    if (args)
+        check_value_args(&args, type, &count);
+    if (count != function_param_count(type))
+        fatalf("function value expects %d arguments, got %d on line %d\n",
+               function_param_count(type), count, Line);
+    match(T_RPAREN, ")");
+    return make_typed_node(A_CALLVALUE, callee, NULL, args, type, function_result_type(type));
+}
+
+ast_node *funccall(int id)
+{
+    if (Gsym[id].unsafe_fn && !UnsafeDepth)
+        fatalf("call to unsafe function %s requires unsafe on line %d\n", Gsym[id].name, Line);
+    match(T_LPAREN, "(");
+    ast_node *args = args_until(T_RPAREN);
+    int count = 0;
+    if (args)
+        check_arg(&args, id, &count);
+    if (count != Gsym[id].nparams)
+        fatalf("%s expects %d arguments, got %d on line %d\n",
+               Gsym[id].name, Gsym[id].nparams, count, Line);
+    ast_node *n = make_typed_node(A_FUNCCALL, args, NULL, NULL, id, Gsym[id].type);
+    match(T_RPAREN, ")");
+    return n;
+}
+ast_node *methodcall(int struct_id, const char *name, ast_node *receiver, source_span span)
+{
+    int receiver_pointer = receiver->type == pointer_to(TYPE_STRUCT_BASE + struct_id);
+    int id = find_method(struct_id, name, receiver_pointer);
+    if (id < 0)
+        id = find_method(struct_id, name, !receiver_pointer);
+    if (id < 0)
+    {
+        diagnostic_at(span);
+        fatalf("unknown method %s on line %d\n", name, Line);
+    }
+    if (Gsym[id].method_private && strcmp(struct_module(struct_id), ModulePrefix))
+    {
+        diagnostic_at(span);
+        fatalf("method %s is private on line %d\n", name, Line);
+    }
+    if (Gsym[id].unsafe_fn && !UnsafeDepth)
+        fatalf("call to unsafe method %s requires unsafe on line %d\n", name, Line);
+    if (Gsym[id].method_pointer && !receiver_pointer)
+        receiver = make_typed_node(A_ADDR, receiver, NULL, NULL, 0, pointer_to(receiver->type));
+    else if (!Gsym[id].method_pointer && receiver_pointer)
+        receiver = make_typed_node(A_DEREF, receiver, NULL, NULL, 0, value_at(receiver->type));
+    reference_symbol(id, span);
+    match(T_LPAREN, "(");
+    ast_node *extra = args_until(T_RPAREN);
+    ast_node *args = extra ? make_node(A_GLUE, receiver, NULL, extra, 0) : receiver;
+    int count = 0;
+    check_arg(&args, id, &count);
+    if (count != Gsym[id].nparams)
+        fatalf("%s expects %d arguments, got %d on line %d\n", name, Gsym[id].nparams - 1, count - 1, Line);
+    match(T_RPAREN, ")");
+    return make_typed_node(A_FUNCCALL, args, NULL, NULL, id, Gsym[id].type);
+}
+
+ast_node *interface_call(ast_node *receiver, const char *name, source_span span)
+{
+    int id = receiver->type - TYPE_INTERFACE_BASE;
+    int method = interface_method(id, name);
+    if (method < 0)
+    {
+        diagnostic_at(span);
+        fatalf("unknown interface method %s on line %d\n", name, Line);
+    }
+    match(T_LPAREN, "(");
+    ast_node *args = args_until(T_RPAREN);
+    int count = 0;
+    if (args)
+    {
+        ast_node *stack[64];
+        int top = 0;
+        stack[top++] = args;
+        while (top)
+        {
+            ast_node *arg = stack[--top];
+            if (arg->op == A_GLUE)
+            {
+                stack[top++] = arg->right;
+                stack[top++] = arg->left;
+                continue;
+            }
+            if (count >= interface_method_param_count(id, method) ||
+                !type_compatible(interface_method_param_type(id, method, count), arg->type))
+                fatalf("invalid argument %d to interface method %s on line %d\n", count + 1, name, Line);
+            count++;
+        }
+    }
+    if (count != interface_method_param_count(id, method))
+        fatalf("interface method %s expects %d arguments on line %d\n", name, interface_method_param_count(id, method), Line);
+    match(T_RPAREN, ")");
+    return make_typed_node(A_INTERFACECALL, receiver, NULL, args, method, interface_method_result(id, method));
+}
+
+ast_node *syscall_call(void)
+{
+    if (!UnsafeDepth)
+        fatalf("syscall requires unsafe on line %d\n", Line);
+    source_span call_span = Token.span;
+    match(T_SYSCALL, "syscall");
+    match(T_LPAREN, "(");
+    ast_node *n = make_typed_node(A_SYSCALL, args_until(T_RPAREN), NULL, NULL, 0, TYPE_I64);
+    if (argument_count(n->left) < 1 || argument_count(n->left) > 7)
+    {
+        diagnostic_at(call_span);
+        fatalf("syscall expects 1..7 arguments\n");
+    }
+    match(T_RPAREN, ")");
     return n;
 }
 
-// TODO: Think of a better name and better way to distinguish precedences.
-static int opprec[] = {
-    0, 1, 1,                  // T_EOF, T_PLUS, T_MINUS
-    2, 2,                     // T_STAR, T_SLASH
-    3, 3,                     // T_EQ, T_NE
-    4, 4, 4, 4                // T_LT, T_GT, T_LE, T_GE
-};
-
-// TODO: Check if i actually need this function elsewhere, or this could be made static.
-static int op_precedence(int token) {
-    int prec = opprec[token];
-    if (prec == 0) {
-        fatalf("syntax error on line %d, token %d\n", Line, token);
+static ast_node *struct_literal(int id)
+{
+    ast_node *fields = NULL;
+    int count = struct_field_count(id);
+    match_lbrace();
+    for (int i = 0; i < count; i++)
+    {
+        if (Token.token != T_IDENT || strcmp(Text, struct_field_name(id, i)))
+            fatalf("expected field %s in %s on line %d\n", struct_field_name(id, i), Gsym[id].name, Line);
+        if (!field_visible(id, i, ModulePrefix))
+            fatalf("field %s is private on line %d\n", Text, Line);
+        reference_field(id, i, Token.span);
+        scan(&Token);
+        match(T_COLON, ":");
+        ast_node *value = binexpr(0);
+        int field_type = struct_field_type(id, i);
+        if (!type_compatible(field_type, value->type))
+        {
+            diagnostic_at(value->span);
+            fatalf("field %s expects %s, got %s on line %d\n",
+                   struct_field_name(id, i), type_name(field_type), type_name(value->type), Line);
+        }
+        ast_node *init = make_typed_node(A_FIELDINIT, NULL, NULL, value,
+                                         struct_field_offset(id, i), field_type);
+        fields = fields ? make_node(A_GLUE, fields, NULL, init, 0) : init;
+        if (i + 1 < count)
+            match(T_COMMA, ",");
     }
-
-    return prec;
+    match_rbrace();
+    LocalOffset += struct_size(id);
+    return make_typed_node(A_STRUCTLIT, fields, NULL, NULL, -LocalOffset, TYPE_STRUCT_BASE + id);
 }
 
-// TODO: Document the behaviour and especially what `prevtokprec` means (previous token precedence)
-ast_node *binexpr(int prevtokprec) {
-    ast_node *left, *right;
-    int token;
-
-    left = primary();
-
-    token = Token.token;
-    if (token == T_SEMI || token == T_RPAREN || token == T_EOF || token == T_IN || token == T_DOTDOT || token == T_STEP)
-        return left;
-
-    while (op_precedence(token) > prevtokprec) {
+ast_node *primary(void)
+{
+    ast_node *n;
+    int id;
+    if (Token.token == T_INTLIT)
+    {
+        if (Token.value > INT64_MAX)
+            fatalf("integer literal out of i64 range on line %d\n", Line);
+        n = make_typed_leaf(A_INTLIT, Token.value, TYPE_I64);
         scan(&Token);
-        right = binexpr(op_precedence(token));
-        left = make_node(arithop(token), left, NULL, right, 0);
-
-        token = Token.token;
-        if (token == T_SEMI || token == T_RPAREN || token == T_EOF)
-            return left;
+        return n;
     }
+    if (Token.token == T_TRUE || Token.token == T_FALSE)
+    {
+        n = make_typed_leaf(A_INTLIT, Token.token == T_TRUE, TYPE_BOOL);
+        scan(&Token);
+        return n;
+    }
+    if (Token.token == T_NULL)
+    {
+        n = make_typed_leaf(A_INTLIT, 0, TYPE_NULL);
+        scan(&Token);
+        return n;
+    }
+    if (Token.token == T_STRING)
+    {
+        int id = findglob("std__string__string"), length = Token.value;
+        if (id < 0)
+            fatalf("standard string type is unavailable\n");
+        n = make_typed_leaf(A_STRLIT, length, TYPE_STRUCT_BASE + id);
+        n->svalue = malloc(length + 1);
+        if (!n->svalue)
+            fatalf("out of memory\n");
+        memcpy(n->svalue, Text, length + 1);
+        scan(&Token);
+        return n;
+    }
+    if (Token.token == T_SYSCALL)
+        return syscall_call();
+    if (Token.token == T_ARRAY)
+    {
+        if (!UnsafeDepth)
+            fatalf("array construction requires unsafe on line %d\n", Line);
+        int type = parse_type();
+        match(T_LPAREN, "(");
+        ast_node *length = binexpr(0);
+        if (length->type < TYPE_U8 || length->type > TYPE_I64)
+            fatalf("array length expects an integer on line %d\n", Line);
+        match(T_RPAREN, ")");
+        return make_typed_node(A_ARRAYNEW, length, NULL, NULL, 0, type);
+    }
+    if (Token.token == T_IDENT)
+    {
+        char name[TEXTLEN + 1];
+        strcpy(name, Text);
+        source_span name_span = Token.span;
+        scan(&Token);
+        int local_enum = resolve_name(name);
+        if (Token.token == T_SCOPE && local_enum >= 0 &&
+            (Gsym[local_enum].stype == S_ENUM || Gsym[local_enum].stype == S_UNION))
+        {
+            reference_symbol(local_enum, name_span);
+            return Gsym[local_enum].stype == S_ENUM ? enum_member(local_enum) : union_member(local_enum);
+        }
+        if (!strcmp(name, "alloc") && Token.token == T_LPAREN)
+        {
+            if (!UnsafeDepth)
+                fatalf("alloc requires unsafe on line %d\n", Line);
+            match(T_LPAREN, "(");
+            ast_node *size = binexpr(0);
+            if (size->type < TYPE_U8 || size->type > TYPE_I64)
+                fatalf("alloc expects an integer byte count\n");
+            match(T_RPAREN, ")");
+            return make_typed_node(A_ALLOC, size, NULL, NULL, 0, pointer_to(TYPE_U8));
+        }
+        if (Token.token == T_SCOPE)
+        {
+            scan(&Token);
+            if (Token.token != T_IDENT)
+                fatalf("function name expected after :: on line %d\n", Line);
+            name_span.end = Token.span.end;
+            id = resolve_qualified(name, Text, name_span);
+            reference_symbol(id, name_span);
+            scan(&Token);
+            if (Gsym[id].stype == S_STRUCT && generic_parameter_count(id))
+                id = parse_generic_instance(id);
+            if (Gsym[id].stype == S_ENUM && Token.token == T_SCOPE)
+                return enum_member(id);
+            if (Gsym[id].stype == S_UNION && Token.token == T_SCOPE)
+                return union_member(id);
+            if (Gsym[id].stype == S_STRUCT && Token.token == T_LBRACE)
+                return struct_literal(id);
+            if (Gsym[id].stype != S_FUNC)
+                fatalf("qualified function expected on line %d\n", Line);
+            if (Token.token == T_LPAREN)
+                return funccall(id);
+            return make_typed_leaf(A_FUNREF, id,
+                                   function_type(Gsym[id].param_types, Gsym[id].nparams,
+                                                 Gsym[id].type, Gsym[id].unsafe_fn));
+        }
+        id = resolve_name(name);
+        if (id < 0)
+        {
+            diagnostic_at(name_span);
+            fatalf("unknown symbol %s on line %d\n", name, Line);
+        }
+        reference_symbol(id, name_span);
+        if (Gsym[id].stype == S_STRUCT && generic_parameter_count(id))
+            id = parse_generic_instance(id);
+        if (Gsym[id].stype == S_STRUCT && Token.token == T_LBRACE)
+            return struct_literal(id);
+        if (Token.token == T_LPAREN)
+        {
+            if (Gsym[id].stype == S_FUNC)
+                return funccall(id);
+            if (Gsym[id].stype == S_VAR && is_function_type(Gsym[id].type))
+                return valuecall(make_typed_leaf(A_IDENT, id, Gsym[id].type));
+            fatalf("%s is not a function\n", Gsym[id].name);
+        }
+        if (Gsym[id].stype == S_FUNC)
+            return make_typed_leaf(A_FUNREF, id,
+                                   function_type(Gsym[id].param_types, Gsym[id].nparams,
+                                                 Gsym[id].type, Gsym[id].unsafe_fn));
+        if (Gsym[id].stype != S_VAR)
+            fatalf("%s is not a value\n", Gsym[id].name);
+        return make_typed_leaf(A_IDENT, id, Gsym[id].type);
+    }
+    if (Token.token == T_LPAREN)
+    {
+        scan(&Token);
+        n = binexpr(0);
+        match(T_RPAREN, ")");
+        return n;
+    }
+    fatalf("expression expected on line %d\n", Line);
+}
 
+ast_node *postfix(void)
+{
+    ast_node *n = primary();
+    while (Token.token == T_LBRACK || Token.token == T_DOT || Token.token == T_LPAREN)
+    {
+        if (Token.token == T_LPAREN)
+        {
+            n = valuecall(n);
+            continue;
+        }
+        if (Token.token == T_DOT)
+        {
+            if (is_union(n->type))
+            {
+                int id = n->type - TYPE_UNION_BASE;
+                scan(&Token);
+                if (Token.token != T_IDENT)
+                    fatalf("union member expected on line %d\n", Line);
+                char member[TEXTLEN + 1];
+                strcpy(member, Text);
+                scan(&Token);
+                if (!strcmp(member, "tag"))
+                    n = make_typed_node(A_UNIONTAG, n, NULL, NULL, 0, TYPE_I64);
+                else if (!strncmp(member, "is_", 3))
+                {
+                    int variant = union_variant(id, member + 3);
+                    if (variant < 0)
+                        fatalf("unknown union variant %s on line %d\n", member + 3, Line);
+                    n = make_typed_node(A_UNIONHAS, n, NULL, NULL, variant, TYPE_BOOL);
+                }
+                else
+                {
+                    int variant = union_variant(id, member);
+                    if (variant < 0 || union_variant_type(id, variant) == TYPE_VOID)
+                        fatalf("unknown union payload %s on line %d\n", member, Line);
+                    n = make_typed_node(A_UNIONGET, n, NULL, NULL, variant, union_variant_type(id, variant));
+                }
+                continue;
+            }
+            if (is_array(n->type))
+            {
+                if (!UnsafeDepth)
+                    fatalf("array access requires unsafe on line %d\n", Line);
+                scan(&Token);
+                if (Token.token != T_IDENT || strcmp(Text, "length"))
+                    fatalf("array has only a length field on line %d\n", Line);
+                scan(&Token);
+                n = make_typed_node(A_ARRAYLEN, n, NULL, NULL, 0, TYPE_I64);
+                continue;
+            }
+            if (is_interface(n->type))
+            {
+                scan(&Token);
+                if (Token.token != T_IDENT)
+                    fatalf("interface method expected on line %d\n", Line);
+                char method[TEXTLEN + 1];
+                strcpy(method, Text);
+                source_span span = Token.span;
+                scan(&Token);
+                n = interface_call(n, method, span);
+                continue;
+            }
+            int base_type = is_pointer(n->type) ? value_at(n->type) : n->type;
+            if (base_type < TYPE_STRUCT_BASE)
+                fatalf("field access needs a struct on line %d\n", Line);
+            int id = base_type - TYPE_STRUCT_BASE;
+            scan(&Token);
+            if (Token.token != T_IDENT)
+                fatalf("field name expected on line %d\n", Line);
+            char member[TEXTLEN + 1];
+            strcpy(member, Text);
+            source_span member_span = Token.span;
+            scan(&Token);
+            if (Token.token == T_LPAREN)
+            {
+                n = methodcall(id, member, n, member_span);
+                continue;
+            }
+            int field = find_field(id, member);
+            if (field < 0)
+                fatalf("unknown field %s on line %d\n", member, Line);
+            if (!field_visible(id, field, ModulePrefix))
+                fatalf("field %s is private on line %d\n", member, Line);
+            reference_field(id, field, member_span);
+            n = make_typed_node(A_FIELD, n, NULL, NULL, struct_field_offset(id, field),
+                                struct_field_type(id, field));
+            continue;
+        }
+        ast_node *index;
+        if (!is_pointer(n->type) && !is_array(n->type))
+            fatalf("indexing non-pointer on line %d\n", Line);
+        if (!UnsafeDepth)
+            fatalf("pointer indexing requires unsafe on line %d\n", Line);
+        scan(&Token);
+        index = binexpr(0);
+        match(T_RBRACK, "]");
+        if (!type_compatible(TYPE_I64, index->type))
+            fatalf("index expects i64, got %s on line %d\n", type_name(index->type), Line);
+        if (is_array(n->type))
+            n = make_typed_node(A_ARRAYINDEX, n, NULL, index, 0, array_element(n->type));
+        else
+            n = make_typed_node(A_DEREF, make_typed_node(A_ADD, n, NULL, make_unary(A_SCALE, index, type_size(value_at(n->type))), 0, n->type), NULL, NULL, 0, value_at(n->type));
+    }
+    return n;
+}
+
+ast_node *prefix(void)
+{
+    ast_node *n;
+    if (Token.token == T_AMPER)
+    {
+        scan(&Token);
+        n = postfix();
+        if (n->type >= TYPE_STRUCT_BASE && n->type < TYPE_STRUCT_POINTER_BASE)
+            return make_typed_node(A_ADDR, n, NULL, NULL, 0, pointer_to(n->type));
+        if (!UnsafeDepth)
+            fatalf("address-of requires unsafe on line %d\n", Line);
+        if (n->op != A_IDENT)
+            fatalf("& needs an identifier\n");
+        return make_typed_node(A_ADDR, n, NULL, NULL, 0, pointer_to(n->type));
+    }
+    if (Token.token == T_STAR)
+    {
+        scan(&Token);
+        n = prefix();
+        if (!is_pointer(n->type))
+            fatalf("* needs a pointer\n");
+        if (n->type < TYPE_STRUCT_POINTER_BASE && !UnsafeDepth)
+            fatalf("pointer dereference requires unsafe on line %d\n", Line);
+        return make_typed_node(A_DEREF, n, NULL, NULL, 0, value_at(n->type));
+    }
+    if (Token.token == T_NOT)
+    {
+        scan(&Token);
+        n = prefix();
+        if ((n->type < TYPE_U8 || n->type > TYPE_I64) && n->type != TYPE_BOOL)
+            fatalf("! expects an integer on line %d\n", Line);
+        return make_typed_node(A_NOT, n, NULL, NULL, 0, TYPE_BOOL);
+    }
+    if (Token.token == T_MINUS)
+    {
+        scan(&Token);
+        if (Token.token == T_INTLIT && Token.value == UINT64_C(9223372036854775808))
+        {
+            scan(&Token);
+            return make_typed_leaf(A_INTLIT, INT64_MIN, TYPE_I64);
+        }
+        n = prefix();
+        if (n->type < TYPE_U8 || n->type > TYPE_I64)
+            fatalf("unary - expects an integer on line %d\n", Line);
+        return make_typed_node(A_SUBTRACT, make_typed_leaf(A_INTLIT, 0, TYPE_I64), NULL, n, 0, n->type);
+    }
+    return postfix();
+}
+
+ast_node *binexpr(int minprec)
+{
+    source_pos start = Token.span.start;
+    ast_node *left = prefix();
+    for (;;)
+    {
+        int p = precedence(Token.token), op = Token.token;
+        if (p <= minprec)
+            break;
+        scan(&Token);
+        ast_node *right = binexpr(p);
+        int type = left->type;
+        if (op == T_AND || op == T_OR)
+        {
+            if (((left->type < TYPE_U8 || left->type > TYPE_I64) && left->type != TYPE_BOOL) ||
+                ((right->type < TYPE_U8 || right->type > TYPE_I64) && right->type != TYPE_BOOL))
+                fatalf("logical operators expect integers on line %d\n", Line);
+            left = make_typed_node(op == T_AND ? A_AND : A_OR, left, NULL, right, 0, TYPE_BOOL);
+            continue;
+        }
+        if ((left->type >= TYPE_STRUCT_BASE && !is_pointer(left->type)) ||
+            (right->type >= TYPE_STRUCT_BASE && !is_pointer(right->type)) ||
+            left->type == TYPE_VOID || right->type == TYPE_VOID)
+            fatalf("invalid operands for binary operator on line %d\n", Line);
+        if (is_array(left->type) || is_array(right->type))
+        {
+            if ((op != T_EQ && op != T_NE) ||
+                !(left->type == right->type ||
+                  (is_array(left->type) && right->type == TYPE_NULL) ||
+                  (left->type == TYPE_NULL && is_array(right->type))))
+                fatalf("invalid array operation on line %d\n", Line);
+        }
+        if (is_enum(left->type) || is_enum(right->type))
+        {
+            if (left->type != right->type || (op != T_EQ && op != T_NE))
+                fatalf("enum values support only == and != on line %d\n", Line);
+        }
+        if (is_union(left->type) || is_union(right->type))
+            fatalf("union values cannot be used with binary operators on line %d\n", Line);
+        if (is_function_type(left->type) || is_function_type(right->type))
+        {
+            if ((op != T_EQ && op != T_NE) ||
+                !(left->type == right->type ||
+                  (is_function_type(left->type) && right->type == TYPE_NULL) ||
+                  (left->type == TYPE_NULL && is_function_type(right->type))))
+                fatalf("invalid function value operation on line %d\n", Line);
+        }
+        if ((left->type == TYPE_BOOL || right->type == TYPE_BOOL) &&
+            (left->type != TYPE_BOOL || right->type != TYPE_BOOL || (op != T_EQ && op != T_NE)))
+            fatalf("invalid bool operation on line %d\n", Line);
+        if ((left->type == TYPE_NULL || right->type == TYPE_NULL) &&
+            ((op != T_EQ && op != T_NE) ||
+             !(is_pointer(left->type) || is_pointer(right->type) ||
+               is_array(left->type) || is_array(right->type) ||
+               is_function_type(left->type) || is_function_type(right->type))))
+            fatalf("null can only be compared with a pointer on line %d\n", Line);
+        if (is_pointer(left->type) || is_pointer(right->type))
+        {
+            int pointer_math = (op == T_PLUS || op == T_MINUS) && is_pointer(left->type) &&
+                               left->type < TYPE_STRUCT_POINTER_BASE && !is_pointer(right->type);
+            int reverse_math = op == T_PLUS && is_pointer(right->type) &&
+                               right->type < TYPE_STRUCT_POINTER_BASE && !is_pointer(left->type);
+            int pointer_compare = (op == T_EQ || op == T_NE) &&
+                (left->type == right->type || (is_pointer(left->type) && right->type == TYPE_NULL) ||
+                 (left->type == TYPE_NULL && is_pointer(right->type)));
+            if (!pointer_math && !reverse_math && !pointer_compare)
+                fatalf("invalid pointer operation on line %d\n", Line);
+        }
+        if ((is_pointer(left->type) || is_pointer(right->type)) &&
+            op != T_EQ && op != T_NE && !UnsafeDepth)
+            fatalf("pointer arithmetic requires unsafe on line %d\n", Line);
+        if ((op == T_PLUS || op == T_MINUS) && is_pointer(left->type) && !is_pointer(right->type))
+            right = make_unary(A_SCALE, right, type_size(value_at(left->type)));
+        else if (op == T_PLUS && is_pointer(right->type) && !is_pointer(left->type))
+        {
+            ast_node *tmp = left;
+            left = right;
+            right = make_unary(A_SCALE, tmp, type_size(value_at(left->type)));
+            type = left->type;
+        }
+        if (op >= T_EQ && op <= T_GE)
+            type = TYPE_BOOL;
+        left = make_typed_node(arithop(op), left, NULL, right, 0, type);
+    }
+    left->span = (source_span){start, ScannerPreviousEnd};
     return left;
 }

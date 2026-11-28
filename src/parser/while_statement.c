@@ -3,6 +3,7 @@
 //
 
 #include <internal/parser/statement.h>
+#include <internal/global/global.h>
 
 #include <stddef.h>
 
@@ -11,20 +12,19 @@
 #include <internal/scanner/token.h>
 #include <internal/util/util.h>
 
-ast_node *while_statement(void) {
+ast_node *while_statement(void)
+{
     ast_node *condition, *body;
 
     match(T_WHILE, "while");
     match_lparen();
 
     condition = binexpr(0);
-    if (condition->op < A_EQ || condition->op > A_GE) {
-        fatalf("bad comparison operator: %d", condition->op);
-    }
-
     match_rparen();
 
+    LoopDepth++;
     body = compound_statement();
+    LoopDepth--;
 
     return make_node(A_WHILE, condition, NULL, body, 0);
 }

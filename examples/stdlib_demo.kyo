@@ -1,0 +1,7 @@
+import std::io;
+
+function main() -> i64 {
+    val message: string = "Kyoto stdlib works\n";
+    io::print(message);
+    return 0;
+}

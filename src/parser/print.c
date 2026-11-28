@@ -9,7 +9,8 @@
 #include <internal/parser/parser.h>
 #include <internal/scanner/token.h>
 
-ast_node *print_statement(void) {
+ast_node *print_statement(void)
+{
     ast_node *tree;
 
     match(T_PRINT, "print");

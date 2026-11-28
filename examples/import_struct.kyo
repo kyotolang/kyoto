@@ -1,0 +1,10 @@
+import kyoto::demo::types;
+
+function value(p: types::point) -> i64 {
+    return p.x + p.y;
+}
+
+function main() -> i64 {
+    var p = types::point { x: 3, y: 4 };
+    return value(p) - 7;
+}

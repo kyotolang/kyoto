@@ -1,0 +1,7 @@
+function read_byte(bytes: *u8) -> u8 {
+    return bytes[0];
+}
+
+function main() -> i64 {
+    return 0;
+}

@@ -1,0 +1,6 @@
+function main() -> i64 { unsafe {
+    var bytes = alloc(8);
+    var value = bytes["wrong"];
+    }
+    return 0;
+}

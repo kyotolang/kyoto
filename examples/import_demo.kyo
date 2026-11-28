@@ -1,0 +1,12 @@
+import kyoto::demo::math as numbers;
+import std::string as text;
+import std::io;
+
+function main() -> i64 {
+    if (numbers::double(text::size("hey")) == 6) {
+        io::print("imports work\n");
+        io::print("code completion works!\n");
+        io::println("as well as newly added functions!");
+    }
+    return 0;
+}

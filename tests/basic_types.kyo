@@ -1,0 +1,17 @@
+struct empty {}
+struct node { value: i64; next: *node; }
+
+function main() -> i64 {
+    val nothing = empty{};
+    val pointer: *empty = &nothing;
+    if (pointer == null) { return 1; }
+    val missing: *empty = null;
+    if (missing != null) { return 2; }
+
+    val item = node{value: 7, next: null};
+    if (item.next != null) { return 3; }
+    val comparison: bool = item.value == 7;
+    if (!comparison || false) { return 4; }
+    if (!(true && comparison)) { return 5; }
+    return 0;
+}

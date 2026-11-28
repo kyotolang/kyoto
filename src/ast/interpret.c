@@ -9,7 +9,8 @@
 
 static char *astops[] = {"+", "-", "*", "/"};
 
-int interpretAST(ast_node *n) {
+int interpretAST(ast_node *n)
+{
     int leftval, rightval;
 
     if (n->left)
@@ -18,22 +19,23 @@ int interpretAST(ast_node *n) {
         rightval = interpretAST(n->right);
 
     if (n->op == A_INTLIT)
-        printf("int %d\n", n->v.intvalue);
+        printf("int %lld\n", (long long)n->v.intvalue);
     else
         printf("%d %s %d\n", leftval, astops[n->op - A_ADD], rightval);
 
-    switch (n->op) {
-        case A_ADD:
-            return leftval + rightval;
-        case A_SUBTRACT:
-            return leftval - rightval;
-        case A_MULTIPLY:
-            return leftval * rightval;
-        case A_DIVIDE:
-            return leftval / rightval;
-        case A_INTLIT:
-            return n->v.intvalue;
-        default:
-            fatalf("unknown operator %d\n", n->op);
+    switch (n->op)
+    {
+    case A_ADD:
+        return leftval + rightval;
+    case A_SUBTRACT:
+        return leftval - rightval;
+    case A_MULTIPLY:
+        return leftval * rightval;
+    case A_DIVIDE:
+        return leftval / rightval;
+    case A_INTLIT:
+        return n->v.intvalue;
+    default:
+        fatalf("unknown operator %d\n", n->op);
     }
 }

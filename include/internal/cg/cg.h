@@ -3,6 +3,7 @@
 //
 
 #pragma once
+#include <stdint.h>
 
 int cgload(int value);
 
@@ -18,23 +19,60 @@ void cgprintint(int r);
 
 void cgpreamble(void);
 
-void cgfuncpostamble();
+void cgfuncpostamble(int return_type);
 
-void cgfuncpreamble(char *name);
+void cgfuncpreamble(char *name, int locals);
 
 void cgpostamble(void);
 
 void freeall_registers(void);
 
-int cgloadglob(char *identifier);
+int cgloadsymbol(int id);
 
-int cgloadint(int value);
+int cgloadint(int64_t value);
+int cgmod(int r1, int r2);
+int cgnot(int r);
+int cgmove(int target, int source);
+int cgdup(int source);
+int cgclone(int source, int size);
+void cgspill(int r);
+int cgpeek(void);
+int cgunspill(void);
+int cgtest_and_jump_nonzero(int r, int label);
 
-int cgstorglob(int r, char *identifier);
+int cgstoresymbol(int r, int id);
 
 void cgglobsym(char *sym);
 
 void genglobsym(char *s);
+int cgaddress(int id);
+int cgderef(int r, int type);
+int cgstorderef(int value, int address, int type);
+int cgscale(int r, int size);
+int cgstring(char *text, int length);
+int cgstackaddr(int offset);
+int cgfieldload(int address, int offset, int type);
+int cgfieldstore(int value, int address, int offset, int type);
+void cginitfield(int value, int offset, int type);
+int cgalloc(int size_reg);
+int cgarraynew(int length_reg);
+int cgarrayaddress(int array_reg, int index_reg);
+int cgarraylen(int array_reg);
+int cgunionnew(int payload_reg, int tag);
+int cguniontag(int union_reg);
+int cgunionhas(int union_reg, int tag);
+int cgunionget(int union_reg, int tag);
+int cgnewstruct(int size, int slot);
+int cgloadslot(int slot);
+void cgdiscard(int r);
+int cgsave(void);
+void cgrestore(int saved);
+void cgpusharg(int r);
+int cgcall(char *name, int argc);
+int cgloadfuncaddress(char *name);
+int cgcallindirect(int argc);
+int cgsyscall(int argc);
+void cgreturn(int r, int label, int type);
 
 int cgequal(int r1, int r2);
 
@@ -55,3 +93,4 @@ void cgjump(int l);
 int cgcompare_and_set(int ast_op, int r1, int r2);
 
 int cgcompare_and_jump(int ast_op, int r1, int r2, int label);
+int cgtest_and_jump(int r, int label);

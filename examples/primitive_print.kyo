@@ -1,0 +1,33 @@
+import std::io;
+import std::string;
+
+function emit(text: string) -> i64 {
+    return io::print(text);
+}
+
+function hold(text: string) -> i64 {
+    i64 i = 0;
+    while (i < 200) {
+        val discarded = string::concat("x", "y");
+        i = i + 1;
+    }
+    return io::print(text);
+}
+
+function main() -> i64 {
+    emit(42);
+    io::print("|");
+    io::print(0);
+    io::print("|");
+    emit(0 - 123);
+    io::print("|");
+    var small: i32 = 7;
+    emit(small);
+    io::print("|");
+    var byte: u8 = 255;
+    io::print(byte);
+    io::print("|");
+    hold(42);
+    io::print("\n");
+    return 0;
+}

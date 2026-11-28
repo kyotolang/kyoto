@@ -1,0 +1,20 @@
+import std::io as iop;
+import std::string;
+
+struct pair {
+    left: i64;
+    right: i64;
+}
+
+function total(value: pair) -> i64 {
+    return value.left + value.right;
+}
+
+function main() -> i64 {
+    var value = pair { left: 2, right: 3 };
+    value.right = 4;
+    pair copy = value;
+    iop::print(string::concat(total(copy), "\n"));
+
+    return 0;
+}

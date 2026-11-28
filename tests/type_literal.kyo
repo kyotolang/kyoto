@@ -1,0 +1,5 @@
+struct item { count: i64; }
+function main() -> i64 {
+    var value = item { count: "wrong" };
+    return 0;
+}

@@ -1,212 +1,492 @@
-//
-// Created by s chernyavskiy on 03.02.2026.
-//
-
 #include <internal/cg/cg.h>
-
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <internal/ast/node.h>
-
 #include <internal/global/global.h>
+#include <internal/sym/symbol.h>
 #include <internal/util/util.h>
 
-static int freereg[4];
-static char *reglist[4] = {"%r8", "%r9", "%r10", "%r11"};
-static char *breglist[4] = {"%r8b", "%r9b", "%r10b", "%r11b"};
-
-static char *cmplist[] =
-        {"sete", "setne", "setl", "setg", "setle", "setge"};
-
-const char *invjump(int op) {
-    switch (op) {
-        case A_EQ: return "jne";
-        case A_NE: return "je";
-        case A_LT: return "jge";
-        case A_LE: return "jg";
-        case A_GT: return "jle";
-        case A_GE: return "jl";
-        default: fatalf("bad compare op");
-    }
-}
-
-static int alloc_register(void);
-
-static void free_register(int reg);
-
-int cgload(int value) {
-    int r = alloc_register();
-
-    fprintf(Outfile, "\tmovq\t$%d, %s\n", value, reglist[r]);
-
-    return r;
-}
-
-int cgadd(int r1, int r2) {
-    fprintf(Outfile, "\taddq\t%s, %s\n", reglist[r1], reglist[r2]);
-    free_register(r1);
-    return r2;
-}
-
-int cgmul(int r1, int r2) {
-    fprintf(Outfile, "\timulq\t%s, %s\n", reglist[r1], reglist[r2]);
-    free_register(r1);
-    return r2;
-}
-
-int cgsub(int r1, int r2) {
-    fprintf(Outfile, "\tsubq\t%s, %s\n", reglist[r2], reglist[r1]);
-    free_register(r2);
-    return r1;
-}
-
-int cgdiv(int r1, int r2) {
-    fprintf(Outfile, "\tmovq\t%s,%%rax\n", reglist[r1]);
-    fprintf(Outfile, "\tcqo\n");
-    fprintf(Outfile, "\tidivq\t%s\n", reglist[r2]);
-    fprintf(Outfile, "\tmovq\t%%rax,%s\n", reglist[r1]);
-    free_register(r2);
-    return r1;
-}
-
-void cgprintint(int r) {
-    fprintf(Outfile, "\tmovq\t%s, %%rdi\n", reglist[r]);
-    fprintf(Outfile, "\tcall\tprintint\n");
-    free_register(r);
-}
-
-void freeall_registers(void) {
-    freereg[0] = freereg[1] = freereg[2] = freereg[3] = 1;
-}
-
-static int alloc_register(void) {
-    for (int i = 0; i < 4; i++) {
-        if (freereg[i]) {
-            freereg[i] = 0;
+static int free_reg[4];
+static char *reg[4] = {"%r8", "%r9", "%r10", "%r11"}, *byte[4] = {"%r8b", "%r9b", "%r10b", "%r11b"};
+static char *reg32[4] = {"%r8d", "%r9d", "%r10d", "%r11d"};
+static char *arg[6] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
+static int strings;
+static char current_section[TEXTLEN + 16];
+static int stack_depth;
+static int alloc(void)
+{
+    for (int i = 0; i < 4; i++)
+        if (free_reg[i])
+        {
+            free_reg[i] = 0;
             return i;
         }
-    }
-    fatalf("out of registers!\n");
+    fatalf("out of registers\n");
 }
-
-static void free_register(int reg) {
-    if (freereg[reg] != 0) {
-        fatalf("error trying to free register %d : %s\n", reg, strerror(errno));
-    }
-    freereg[reg] = 1;
+static void release(int r)
+{
+    if (r != NOREG)
+        free_reg[r] = 1;
 }
-
-void cgpreamble() {
+static void normalize(int r, int type)
+{
+    if (type == TYPE_U8 || type == TYPE_BOOL)
+        fprintf(Outfile, "\tmovzbq %s, %s\n", byte[r], reg[r]);
+    else if (type == TYPE_I32)
+        fprintf(Outfile, "\tmovslq %s, %s\n", reg32[r], reg[r]);
+}
+void freeall_registers(void) { memset(free_reg, 1, sizeof(free_reg)); }
+int cgload(int x) { return cgloadint(x); }
+int cgloadint(int64_t x)
+{
+    int r = alloc();
+    fprintf(Outfile, "\tmovabsq $%lld, %s\n", (long long)x, reg[r]);
+    return r;
+}
+int cgadd(int a, int b)
+{
+    fprintf(Outfile, "\taddq %s, %s\n", reg[a], reg[b]);
+    release(a);
+    return b;
+}
+int cgmul(int a, int b)
+{
+    fprintf(Outfile, "\timulq %s, %s\n", reg[a], reg[b]);
+    release(a);
+    return b;
+}
+int cgsub(int a, int b)
+{
+    fprintf(Outfile, "\tsubq %s, %s\n", reg[b], reg[a]);
+    release(b);
+    return a;
+}
+int cgdiv(int a, int b)
+{
+    fprintf(Outfile, "\tmovq %s, %%rax\n\tcqo\n\tidivq %s\n\tmovq %%rax, %s\n", reg[a], reg[b], reg[a]);
+    release(b);
+    return a;
+}
+int cgmod(int a, int b)
+{
+    fprintf(Outfile, "\tmovq %s, %%rax\n\tcqo\n\tidivq %s\n\tmovq %%rdx, %s\n", reg[a], reg[b], reg[a]);
+    release(b);
+    return a;
+}
+int cgnot(int r)
+{
+    fprintf(Outfile, "\ttestq %s, %s\n\tsete %s\n\tmovzbq %s, %s\n", reg[r], reg[r], byte[r], byte[r], reg[r]);
+    return r;
+}
+int cgmove(int target, int source)
+{
+    fprintf(Outfile, "\tmovq %s, %s\n", reg[source], reg[target]);
+    release(source);
+    return target;
+}
+int cgdup(int source)
+{
+    int r = alloc();
+    fprintf(Outfile, "\tmovq %s, %s\n", reg[source], reg[r]);
+    return r;
+}
+int cgclone(int source, int size)
+{
+    fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
+    fprintf(Outfile, "\tmovq %s, %%rdi\n\tmovq $%d, %%rsi\n", reg[source], size);
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fputs("\tcall gc_clone\n", Outfile);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[source]);
+    return source;
+}
+void cgspill(int r)
+{
+    fprintf(Outfile, "\tpushq %s\n", reg[r]);
+    stack_depth++;
+    release(r);
+}
+int cgpeek(void)
+{
+    int r = alloc();
+    fprintf(Outfile, "\tmovq (%%rsp), %s\n", reg[r]);
+    return r;
+}
+int cgunspill(void)
+{
+    int r = alloc();
+    fprintf(Outfile, "\tpopq %s\n", reg[r]);
+    stack_depth--;
+    return r;
+}
+int cgtest_and_jump_nonzero(int r, int l)
+{
+    fprintf(Outfile, "\ttestq %s, %s\n\tjne L%d\n", reg[r], reg[r], l);
+    release(r);
+    return NOREG;
+}
+void cgprintint(int r)
+{
+    (void)r;
+    fatalf("print is unavailable in freestanding Kyoto; use syscall\n");
+}
+void cgpreamble(void)
+{
     freeall_registers();
-    fputs("\t.text\n"
-          ".LC0:\n"
-          "\t.string\t\"%d\\n\"\n"
-          "printint:\n"
-          "\tpushq\t%rbp\n"
-          "\tmovq\t%rsp, %rbp\n"
-          "\tsubq\t$16, %rsp\n"
-          "\tmovl\t%edi, -4(%rbp)\n"
-          "\tmovl\t-4(%rbp), %eax\n"
-          "\tmovl\t%eax, %esi\n"
-          "\tleaq	.LC0(%rip), %rdi\n"
-          "\tmovl	$0, %eax\n"
-          "\tcall	printf@PLT\n" "\tnop\n" "\tleave\n" "\tret\n" "\n", Outfile);
+    stack_depth = 0;
+    fputs("\t.section .data.kyoto_roots,\"aw\"\n\t.globl __kyoto_global_roots_start\n__kyoto_global_roots_start:\n\t.text\n\t.globl _start\n_start:\n\tmovq %rsp, %rdi\n\tcall gc_init\n\tcall __kyoto_init_globals\n\tcall main\n\tmovq %rax, %rdi\n\tmovq $60, %rax\n\tsyscall\n", Outfile);
 }
-
-void cgfuncpreamble(char *name) {
-    fprintf(Outfile,
-            "\t.text\n"
-            "\t.globl\t%s\n"
-            "\t.type\t%s, @function\n"
-            "%s:\n" "\tpushq\t%%rbp\n"
-            "\tmovq\t%%rsp, %%rbp\n", name, name, name);
+void cgpostamble(void) { fputs("\t.section .data.kyoto_roots,\"aw\"\n\t.globl __kyoto_global_roots_end\n__kyoto_global_roots_end:\n\t.section .note.GNU-stack,\"\",@progbits\n", Outfile); }
+void cgfuncpreamble(char *name, int locals)
+{
+    stack_depth = 0;
+    freeall_registers();
+    int frame = (locals + 15) & ~15;
+    if (snprintf(current_section, sizeof(current_section), ".text.%s", name) >= (int)sizeof(current_section))
+        fatalf("function name too long\n");
+    fprintf(Outfile, "\t.section %s,\"ax\",@progbits\n\t.globl %s\n\t.type %s, @function\n%s:\n\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n", current_section, name, name, name);
+    if (frame)
+        fprintf(Outfile, "\tsubq $%d, %%rsp\n", frame);
+    for (int i = 0; i < NSYMBOLS; i++)
+        if (Gsym[i].class == C_PARAM)
+            fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", arg[-Gsym[i].posn / 8 - 1], Gsym[i].posn);
 }
-
-void cgfuncpostamble() {
-    fputs("\tmovl $0, %eax\n" "\tpopq     %rbp\n" "\tret\n", Outfile);
+void cgfuncpostamble(int return_type)
+{
+    if (stack_depth)
+        fatalf("unbalanced call stack in code generator\n");
+    if (return_type == TYPE_VOID)
+        fputs("\txorl %eax, %eax\n", Outfile);
+    fputs("\tleave\n\tret\n", Outfile);
 }
-
-void cgpostamble() {
-    fputs(
-        "\tmovl	$0, %eax\n"
-        "\tpopq	%rbp\n"
-        "\tret\n",
-        Outfile);
-}
-
-int cgloadglob(char *identifier) {
-    if (identifier == NULL) {
-        fprintf(stderr, "ERROR: NULL identifier in cgloadglob!\n");
-        identifier = "temp_i";
-    }
-
-    int r = alloc_register();
-
-    fprintf(Outfile, "\tmovq\t%s(\%%rip), %s\n", identifier, reglist[r]);
+int cgloadsymbol(int id)
+{
+    int r = alloc();
+    struct symtable *s = &Gsym[id];
+    if (s->class == C_GLOBAL)
+        fprintf(Outfile, "\tmovq %s(%%rip), %s\n", s->name, reg[r]);
+    else if (type_size(s->type) == 1)
+        fprintf(Outfile, "\tmovzbq %d(%%rbp), %s\n", s->posn, reg[r]);
+    else
+        fprintf(Outfile, "\tmovq %d(%%rbp), %s\n", s->posn, reg[r]);
+    normalize(r, s->type);
     return r;
 }
-
-int cgstorglob(int r, char *identifier) {
-    fprintf(Outfile, "\tmovq\t%s, %s(\%%rip)\n", reglist[r], identifier);
+int cgstoresymbol(int r, int id)
+{
+    struct symtable *s = &Gsym[id];
+    normalize(r, s->type);
+    if (s->class == C_GLOBAL)
+        fprintf(Outfile, "\tmovq %s, %s(%%rip)\n", reg[r], s->name);
+    else if (type_size(s->type) == 1)
+        fprintf(Outfile, "\tmovb %s, %d(%%rbp)\n", byte[r], s->posn);
+    else
+        fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", reg[r], s->posn);
     return r;
 }
-
-int cgloadint(int value) {
-    int r = alloc_register();
-
-    fprintf(Outfile, "\tmovq\t$%d, %s\n", value, reglist[r]);
-    return r;
-}
-
-void cgglobsym(char *sym) {
-    fprintf(Outfile, "\t.comm\t%s,8,8\n", sym);
-}
-
-void genglobsym(char *s) {
+void cgglobsym(char *s) { fprintf(Outfile, "\t.comm %s,8,8\n", s); }
+void genglobsym(char *s)
+{
     cgglobsym(s);
+    fprintf(Outfile, "\t.section .data.kyoto_roots,\"aw\"\n\t.quad %s\n", s);
 }
-
-static int cgcompare(int r1, int r2, char *how) {
-    fprintf(Outfile, "\tcmpq\t%s, %s\n", reglist[r2], reglist[r1]);
-    fprintf(Outfile, "\t%s\t%s\n", how, breglist[r2]);
-    fprintf(Outfile, "\tandq\t$255,%s\n", reglist[r2]);
-    free_register(r1);
-    return r2;
+int cgaddress(int id)
+{
+    int r = alloc();
+    struct symtable *s = &Gsym[id];
+    if (s->class == C_GLOBAL)
+        fprintf(Outfile, "\tleaq %s(%%rip), %s\n", s->name, reg[r]);
+    else
+        fprintf(Outfile, "\tleaq %d(%%rbp), %s\n", s->posn, reg[r]);
+    return r;
 }
-
-int cgcompare_and_set(int ast_op, int r1, int r2) {
-    if (ast_op < A_EQ || ast_op > A_GE)
-        fatalf("bad ast_op in cgcompare_and_set()");
-
-    fprintf(Outfile, "\tcmpq\t%s, %s\n", reglist[r2], reglist[r1]);
-    fprintf(Outfile, "\t%s\t%s\n", cmplist[ast_op - A_EQ], breglist[r2]);
-    fprintf(Outfile, "\tmovzbq\t%s, %s\n", breglist[r2], reglist[r2]);
-    free_register(r1);
-    return r2;
+int cgderef(int r, int type)
+{
+    if (type == TYPE_U8 || type == TYPE_BOOL)
+        fprintf(Outfile, "\tmovzbq (%s), %s\n", reg[r], reg[r]);
+    else if (type == TYPE_I32)
+        fprintf(Outfile, "\tmovslq (%s), %s\n", reg[r], reg[r]);
+    else
+        fprintf(Outfile, "\tmovq (%s), %s\n", reg[r], reg[r]);
+    return r;
 }
-
-int cgcompare_and_jump(int ast_op, int r1, int r2, int label) {
-    if (ast_op < A_EQ || ast_op > A_GE)
-        fatalf("bad ast_op in cgcompare_and_set()");
-
-    fprintf(Outfile, "\tcmpq\t%s, %s\n", reglist[r2], reglist[r1]);
-    fprintf(Outfile, "\t%s\tL%d\n", invjump(ast_op), label);
+int cgstorderef(int value, int address, int type)
+{
+    normalize(value, type);
+    if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE)
+        fprintf(Outfile, "\tmovq %s, %%rdi\n\tmovq %s, %%rsi\n\tmovq $%d, %%rcx\n\trep movsb\n", reg[address], reg[value], struct_size(type - TYPE_STRUCT_BASE));
+    else if (type == TYPE_U8 || type == TYPE_BOOL)
+        fprintf(Outfile, "\tmovb %s, (%s)\n", byte[value], reg[address]);
+    else if (type == TYPE_I32)
+        fprintf(Outfile, "\tmovl %s, (%s)\n", reg32[value], reg[address]);
+    else
+        fprintf(Outfile, "\tmovq %s, (%s)\n", reg[value], reg[address]);
+    release(address);
+    return value;
+}
+int cgscale(int r, int size)
+{
+    if (size > 1)
+        fprintf(Outfile, "\timulq $%d, %s\n", size, reg[r]);
+    return r;
+}
+int cgstring(char *text, int length)
+{
+    int r = alloc(), id = strings++;
+    fprintf(Outfile, "\t.section .rodata.str%d,\"a\",@progbits\n.Lstr%d:\n\t.quad .Lstr%d_data\n\t.quad %d\n.Lstr%d_data:\n", id, id, id, length, id);
+    for (int i = 0; i < length; i++)
+        fprintf(Outfile, "\t.byte %u\n", (unsigned char)text[i]);
+    fputs("\t.byte 0\n", Outfile);
+    fprintf(Outfile, "\t.section %s,\"ax\",@progbits\n\tleaq .Lstr%d(%%rip), %s\n", current_section, id, reg[r]);
+    return r;
+}
+int cgstackaddr(int offset)
+{
+    int r = alloc();
+    fprintf(Outfile, "\tleaq %d(%%rbp), %s\n", offset, reg[r]);
+    return r;
+}
+int cgfieldload(int address, int offset, int type)
+{
+    if (type_size(type) == 1)
+        fprintf(Outfile, "\tmovzbq %d(%s), %s\n", offset, reg[address], reg[address]);
+    else
+        fprintf(Outfile, "\tmovq %d(%s), %s\n", offset, reg[address], reg[address]);
+    normalize(address, type);
+    return address;
+}
+int cgfieldstore(int value, int address, int offset, int type)
+{
+    normalize(value, type);
+    if (type_size(type) == 1)
+        fprintf(Outfile, "\tmovb %s, %d(%s)\n", byte[value], offset, reg[address]);
+    else
+        fprintf(Outfile, "\tmovq %s, %d(%s)\n", reg[value], offset, reg[address]);
+    release(address);
+    return value;
+}
+void cginitfield(int value, int offset, int type)
+{
+    if (type_size(type) == 1)
+        fprintf(Outfile, "\tmovb %s, %d(%%rbp)\n", byte[value], offset);
+    else
+        fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", reg[value], offset);
+    release(value);
+}
+int cgalloc(int size_reg)
+{
+    fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
+    fprintf(Outfile, "\tmovq %s, %%rdi\n", reg[size_reg]);
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fputs("\tcall gc_alloc\n", Outfile);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[size_reg]);
+    return size_reg;
+}
+int cgarraynew(int length_reg)
+{
+    fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
+    fprintf(Outfile, "\tmovq %s, %%rdi\n", reg[length_reg]);
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fputs("\tcall gc_array_new\n", Outfile);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[length_reg]);
+    return length_reg;
+}
+int cgarrayaddress(int array_reg, int index_reg)
+{
+    fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
+    fprintf(Outfile, "\tmovq %s, %%rdi\n\tmovq %s, %%rsi\n", reg[array_reg], reg[index_reg]);
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fputs("\tcall gc_array_at\n", Outfile);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[array_reg]);
+    release(index_reg);
+    return array_reg;
+}
+int cgarraylen(int array_reg)
+{
+    fprintf(Outfile, "\tmovq (%s), %s\n", reg[array_reg], reg[array_reg]);
+    return array_reg;
+}
+int cgunionnew(int payload_reg, int tag)
+{
+    fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
+    fprintf(Outfile, "\tmovq $%d, %%rdi\n\tmovq %s, %%rsi\n", tag, reg[payload_reg]);
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fputs("\tcall gc_union_new\n", Outfile);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[payload_reg]);
+    return payload_reg;
+}
+int cguniontag(int union_reg)
+{
+    fprintf(Outfile, "\tmovq (%s), %s\n", reg[union_reg], reg[union_reg]);
+    return union_reg;
+}
+int cgunionhas(int union_reg, int tag)
+{
+    fprintf(Outfile, "\tcmpq $%d, (%s)\n\tsete %s\n\tmovzbq %s, %s\n",
+            tag, reg[union_reg], byte[union_reg], byte[union_reg], reg[union_reg]);
+    return union_reg;
+}
+int cgunionget(int union_reg, int tag)
+{
+    fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
+    fprintf(Outfile, "\tmovq %s, %%rdi\n\tmovq $%d, %%rsi\n", reg[union_reg], tag);
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fputs("\tcall gc_union_get\n", Outfile);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[union_reg]);
+    return union_reg;
+}
+int cgnewstruct(int size, int slot)
+{
+    int r = cgloadint(size);
+    cgalloc(r);
+    fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", reg[r], slot);
+    release(r);
+    return NOREG;
+}
+int cgloadslot(int slot)
+{
+    int r = alloc();
+    fprintf(Outfile, "\tmovq %d(%%rbp), %s\n", slot, reg[r]);
+    return r;
+}
+void cgdiscard(int r) { release(r); }
+int cgsave(void)
+{
+    int saved = 0;
+    for (int i = 0; i < 4; i++)
+        if (!free_reg[i])
+        {
+            fprintf(Outfile, "\tpushq %s\n", reg[i]);
+            saved |= 1 << i;
+            stack_depth++;
+        }
+    return saved;
+}
+void cgrestore(int saved)
+{
+    for (int i = 3; i >= 0; i--)
+        if (saved & (1 << i))
+        {
+            fprintf(Outfile, "\tpopq %s\n", reg[i]);
+            stack_depth--;
+        }
+}
+void cgpusharg(int r)
+{
+    fprintf(Outfile, "\tpushq %s\n", reg[r]);
+    stack_depth++;
+    release(r);
+}
+static int compare(int op, int a, int b)
+{
+    static char *cc[] = {"sete", "setne", "setl", "setle", "setg", "setge"};
+    fprintf(Outfile, "\tcmpq %s, %s\n\t%s %s\n\tmovzbq %s, %s\n", reg[b], reg[a], cc[op - A_EQ], byte[b], byte[b], reg[b]);
+    release(a);
+    return b;
+}
+int cgcompare_and_set(int op, int a, int b) { return compare(op, a, b); }
+int cgcompare_and_jump(int op, int a, int b, int l)
+{
+    static char *j[] = {"jne", "je", "jge", "jg", "jle", "jl"};
+    fprintf(Outfile, "\tcmpq %s, %s\n\t%s L%d\n", reg[b], reg[a], j[op - A_EQ], l);
     freeall_registers();
     return NOREG;
 }
-
-int cgequal(int r1, int r2) { return (cgcompare(r1, r2, "sete")); }
-int cgnotequal(int r1, int r2) { return (cgcompare(r1, r2, "setne")); }
-int cglessthan(int r1, int r2) { return (cgcompare(r1, r2, "setl")); }
-int cggreaterthan(int r1, int r2) { return (cgcompare(r1, r2, "setg")); }
-int cglessequal(int r1, int r2) { return (cgcompare(r1, r2, "setle")); }
-int cggreaterequal(int r1, int r2) { return (cgcompare(r1, r2, "setge")); }
-
-void cglabel(int l) {
-    fprintf(Outfile, "L%d:\n", l);
+int cgtest_and_jump(int r, int l)
+{
+    fprintf(Outfile, "\ttestq %s, %s\n\tje L%d\n", reg[r], reg[r], l);
+    release(r);
+    return NOREG;
 }
-
-void cgjump(int l) {
-    fprintf(Outfile, "\tjmp\tL%d\n", l);
+int cgequal(int a, int b) { return compare(A_EQ, a, b); }
+int cgnotequal(int a, int b) { return compare(A_NE, a, b); }
+int cglessthan(int a, int b) { return compare(A_LT, a, b); }
+int cggreaterthan(int a, int b) { return compare(A_GT, a, b); }
+int cglessequal(int a, int b) { return compare(A_LE, a, b); }
+int cggreaterequal(int a, int b) { return compare(A_GE, a, b); }
+void cglabel(int l) { fprintf(Outfile, "L%d:\n", l); }
+void cgjump(int l) { fprintf(Outfile, "\tjmp L%d\n", l); }
+int cgcall(char *name, int argc)
+{
+    if (argc > 6)
+        fatalf("at most six call arguments\n");
+    for (int i = argc - 1; i >= 0; i--)
+        fprintf(Outfile, "\tpopq %s\n", arg[i]);
+    stack_depth -= argc;
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fprintf(Outfile, "\tcall %s\n", name);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    int r = alloc();
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[r]);
+    return r;
+}
+int cgloadfuncaddress(char *name)
+{
+    int r = alloc();
+    fprintf(Outfile, "\tleaq %s(%%rip), %s\n", name, reg[r]);
+    return r;
+}
+int cgcallindirect(int argc)
+{
+    if (argc > 6)
+        fatalf("at most six call arguments\n");
+    for (int i = argc - 1; i >= 0; i--)
+        fprintf(Outfile, "\tpopq %s\n", arg[i]);
+    fputs("\tpopq %rax\n", Outfile);
+    stack_depth -= argc + 1;
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fputs("\tcall *%rax\n", Outfile);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    int r = alloc();
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[r]);
+    return r;
+}
+int cgsyscall(int argc)
+{
+    static char *r[] = {"%rax", "%rdi", "%rsi", "%rdx", "%r10", "%r8", "%r9"};
+    if (argc < 1 || argc > 7)
+        fatalf("syscall expects 1..7 arguments\n");
+    for (int i = argc - 1; i >= 0; i--)
+        fprintf(Outfile, "\tpopq %s\n", r[i]);
+    stack_depth -= argc;
+    fputs("\tsyscall\n", Outfile);
+    int out = alloc();
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[out]);
+    return out;
+}
+void cgreturn(int r, int l, int type)
+{
+    if (r != NOREG)
+    {
+        normalize(r, type);
+        fprintf(Outfile, "\tmovq %s, %%rax\n", reg[r]);
+    }
+    cgjump(l);
 }

@@ -1,0 +1,52 @@
+struct inner { value: i64; }
+struct outer { child: inner; }
+
+function (item: inner) change() { item.value = 20; }
+function (item: *inner) advance() { item.value = item.value + 1; }
+function (item: inner) identity() -> i64 { return 1; }
+function (item: *inner) identity() -> i64 { return 2; }
+function changed(item: inner) -> inner { item.value = 30; return item; }
+function changed_pointer(item: *inner) { item.value = 40; }
+function make_pointer() -> *inner {
+    var local = inner{value: 11};
+    return &local;
+}
+
+function main() -> i64 {
+    var first = inner{value: 4};
+    var second = first;
+    second.value = 9;
+    if (first.value != 4) { return 1; }
+    first.change();
+    if (first.value != 4) { return 2; }
+    first.advance();
+    if (first.value != 5) { return 3; }
+    val pointer: *inner = &first;
+    if (pointer != &first || pointer == &second) { return 15; }
+    if (pointer.identity() != 2 || first.identity() != 1) { return 4; }
+    pointer.value = 6;
+    if (first.value != 6) { return 5; }
+    val copied = *pointer;
+    pointer.value = 7;
+    if (copied.value != 6) { return 6; }
+    first = inner{value: 13};
+    if (pointer.value != 13) { return 12; }
+    first = inner{value: 7};
+    val parent = outer{child: first};
+    var another = parent;
+    val child_pointer: *inner = &another.child;
+    child_pointer.value = 8;
+    if (parent.child.value != 7) { return 7; }
+    another.child = inner{value: 9};
+    if (child_pointer.value != 9 || parent.child.value != 7) { return 13; }
+    val result = changed(first);
+    if (first.value != 7 || result.value != 30) { return 8; }
+    changed_pointer(pointer);
+    if (first.value != 40) { return 9; }
+    *pointer = inner{value: 41};
+    if (first.value != 41) { return 11; }
+    val escaped = make_pointer();
+    for (i64 i in 0..70) { val temporary = inner{value: i}; }
+    if (escaped.value != 11) { return 10; }
+    return 0;
+}

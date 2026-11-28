@@ -1,0 +1,5 @@
+function foo__bar() -> i64 { val hidden = 1; return hidden; }
+function main() -> i64 {
+    val visible = 1;
+    return visible;
+}

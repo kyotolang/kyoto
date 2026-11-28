@@ -1,0 +1,46 @@
+import std::buffer;
+import std::io;
+import std::string;
+
+function main() -> i64 {
+    val text = "A\0B";
+    if (string::size(text) != 3) { return 1; }
+    if (string::byte_at(text, 0) != 65) { return 2; }
+    if (string::byte_at(text, 1) != 0) { return 3; }
+    if (string::byte_at(text, 2) != 66) { return 4; }
+    if (string::byte_at(text, 0 - 1) != 0 - 1) { return 5; }
+    if (string::byte_at(text, 3) != 0 - 1) { return 6; }
+    if (string::equals(text, "A\0B") != 1) { return 7; }
+    if (string::equals(text, "A\0C") != 0) { return 8; }
+    if (string::equals(text, "A") != 0) { return 9; }
+    if (string::equals("", "") != 1) { return 10; }
+
+    val bytes = buffer::new();
+    if (buffer::size(bytes) != 0) { return 11; }
+    if (buffer::get(bytes, 0) != 0 - 1) { return 12; }
+    var index = 0;
+    while (index < 100) {
+        buffer::append(bytes, index);
+        index = index + 1;
+    }
+    buffer::append(bytes, 255);
+    buffer::append(bytes, 0);
+    if (buffer::size(bytes) != 102) { return 13; }
+
+    index = 0;
+    while (index < 300) {
+        val discarded = string::concat("x", "y");
+        index = index + 1;
+    }
+    index = 0;
+    while (index < 100) {
+        if (buffer::get(bytes, index) != index) { return 14; }
+        index = index + 1;
+    }
+    if (buffer::get(bytes, 100) != 255) { return 15; }
+    if (buffer::get(bytes, 101) != 0) { return 16; }
+    if (buffer::get(bytes, 102) != 0 - 1) { return 17; }
+    if (buffer::get(bytes, 0 - 1) != 0 - 1) { return 18; }
+    io::print("safe bytes work\n");
+    return 0;
+}

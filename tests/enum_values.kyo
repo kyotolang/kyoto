@@ -1,0 +1,15 @@
+import kyoto::tests::enum_dep as palette;
+
+enum state { idle, busy, done }
+
+function active(value: state) -> bool {
+    return value == state::busy;
+}
+
+function main() -> i64 {
+    val current: state = state::busy;
+    if (!active(current) || current == state::idle) { return 1; }
+    val shade: palette::color = palette::color::green;
+    if (shade != palette::color::green) { return 2; }
+    return 0;
+}

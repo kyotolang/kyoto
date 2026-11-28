@@ -1,0 +1,7 @@
+import std::io;
+
+function main() -> i64 { unsafe {
+    io::print(alloc(8));
+    }
+    return 0;
+}

@@ -1,0 +1,6 @@
+import std::buffer;
+
+function main() -> i64 {
+    val bytes = buffer::new();
+    return bytes.data[0];
+}

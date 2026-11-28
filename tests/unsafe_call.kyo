@@ -1,0 +1,6 @@
+import std::unsafe::mem;
+
+function main() -> i64 {
+    mem::memset(0, 0, 0);
+    return 0;
+}

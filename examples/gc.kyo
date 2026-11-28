@@ -1,0 +1,13 @@
+import std::io;
+import std::string;
+
+function main() -> i64 {
+    val live = string::concat("GC ", "works\n");
+    i64 i = 0;
+    while (i < 500) {
+        val discarded = string::concat("x", "y");
+        i = i + 1;
+    }
+    io::print(live);
+    return 0;
+}

@@ -21,3 +21,4 @@ void genpostamble();
 void genfreeregs();
 
 void genprintint(int reg);
+int gen_funccall(ast_node *n);

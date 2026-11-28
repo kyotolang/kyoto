@@ -12,7 +12,8 @@
 #include <internal/scanner/token.h>
 #include <internal/util/util.h>
 
-ast_node *if_statement(void) {
+ast_node *if_statement(void)
+{
     ast_node *condition_ast, *true_ast, *false_ast = NULL;
 
     match(T_IF, "if");
@@ -20,15 +21,12 @@ ast_node *if_statement(void) {
 
     condition_ast = binexpr(0);
 
-    if (condition_ast->op < A_EQ || condition_ast->op > A_GE) {
-        fatalf("bad comparison op %d", condition_ast->op);
-    }
-
     match_rparen();
 
     true_ast = compound_statement();
 
-    if (Token.token == T_ELSE) {
+    if (Token.token == T_ELSE)
+    {
         scan(&Token);
         false_ast = compound_statement();
     }

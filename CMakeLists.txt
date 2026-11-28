@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-set(PROJECT_NAME kern)
+set(PROJECT_NAME kyoto)
 project(${PROJECT_NAME} C)
 
 set(CMAKE_C_STANDARD 99)
@@ -58,6 +58,7 @@ target_link_libraries(scanner PUBLIC util global)
 
 add_library(sym STATIC
         src/sym/symbol.c
+        src/sym/types.c
 )
 
 target_include_directories(sym PUBLIC
@@ -79,6 +80,10 @@ add_library(parser_statements STATIC
         src/parser/while_statement.c
         src/parser/for_statement.c
         src/parser/function_declaration.c
+        src/parser/return.c
+        src/parser/struct.c
+        src/parser/enum.c
+        src/parser/interface.c
 )
 
 target_include_directories(parser_core PUBLIC
@@ -110,15 +115,16 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/runtime/runtime.c")
     )
 endif()
 
-add_executable(kern
+add_executable(kyoto
         src/main.c
+        src/editor/query.c
 )
 
-target_include_directories(kern PRIVATE
+target_include_directories(kyoto PRIVATE
         ${CMAKE_SOURCE_DIR}/include
 )
 
-target_link_libraries(kern
+target_link_libraries(kyoto
         PRIVATE
         parser_statements
         parser_core
@@ -131,14 +137,14 @@ target_link_libraries(kern
 )
 
 if(TARGET runtime)
-    target_link_libraries(kern PRIVATE runtime global)
+    target_link_libraries(kyoto PRIVATE runtime global)
 endif()
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/tests")
     add_subdirectory(tests)
 endif()
 
-install(TARGETS kern
+install(TARGETS kyoto
         RUNTIME DESTINATION bin
 )
 
@@ -169,7 +175,7 @@ if(ENABLE_LLVM)
     target_link_libraries(generator PRIVATE generator_llvm)
 endif()
 
-message(STATUS "Kern Compiler Configuration:")
+message(STATUS "Kyoto Compiler Configuration:")
 message(STATUS "  Source directory: ${CMAKE_SOURCE_DIR}")
 message(STATUS "  Build directory: ${CMAKE_BINARY_DIR}")
 message(STATUS "  C Compiler: ${CMAKE_C_COMPILER}")

@@ -26,6 +26,7 @@
 
 # Fortran module files
 *.mod
+!kyoto.mod
 *.smod
 
 # Compiled Static libraries
@@ -72,3 +73,4 @@ Testing/
 cmake-build-debug/
 
 *.s
+/editor/

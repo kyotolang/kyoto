@@ -5,6 +5,7 @@
 #pragma once
 
 #include <stdio.h>
+#include <setjmp.h>
 
 #include "internal/scanner/token.h"
 
@@ -13,9 +14,27 @@
 #endif
 
 #define TEXTLEN 512
+#define NSYMBOLS 1024
 
-struct symtable {
+struct symtable
+{
     char *name;
+    int type;           // data type
+    int stype;          // structural type: S_VAR / S_FUNC
+    int class;          // C_GLOBAL / C_LOCAL / C_PARAM
+    int size;           // number of elements (1 for scalars)
+    int posn;           // stack offset, or string label id
+    int endlabel;       // function epilogue label
+    int nparams;        // for functions
+    int param_types[6]; // function parameter types survive local symbol cleanup
+    int mutable;        // variable binding can be reassigned
+    int unsafe_fn;      // calls require an unsafe context
+    int method_owner;   // struct symbol id + 1; zero for ordinary functions
+    int method_pointer;
+    int method_private;
+    char *method_name;
+    const char *source_path;
+    source_span declaration;
 };
 
 extern_ int Line;
@@ -25,6 +44,21 @@ extern_ FILE *Outfile;
 extern_ token Token;
 extern_ char Text[TEXTLEN + 1];
 
-#define NSYMBOLS        1024
 extern_ struct symtable Gsym[NSYMBOLS];
-static int Globs = 0;
+extern_ int Globs;
+extern_ int Locls;
+extern_ int Functionid;
+extern_ int LocalOffset;
+extern_ int UnsafeDepth;
+extern_ int LoopDepth;
+extern_ const char *SourcePath;
+extern_ int CheckMode;
+extern_ int ScannerActive;
+extern_ source_pos ScannerCursor;
+extern_ source_pos ScannerTokenStart;
+extern_ source_pos ScannerPreviousEnd;
+extern_ source_span DiagnosticSpan;
+extern_ int DiagnosticSpanSet;
+extern_ int DiagnosticCount;
+extern_ jmp_buf *RecoveryPoint;
+extern_ int ScannerBraceDepth;

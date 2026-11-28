@@ -1,0 +1,233 @@
+Kyoto language specification — implemented subset
+===============================================
+
+Status: 28 November 2026. This file specifies the language accepted by the
+current bootstrap compiler. If an example contradicts this document, the
+compiler and its tests are the source of truth until the discrepancy is fixed.
+Unlisted syntax and behavior are not part of the language contract yet.
+
+1. Source files and projects
+----------------------------
+Source files use the .kyo suffix. A project root contains kyoto.mod with one
+declaration, for example:
+
+    module myapp;
+
+The compiler searches upward from the source file for that manifest. The
+declared name is the root component of local module paths. Imports come before
+all declarations in each source file:
+
+    import std::io;
+    import myapp::math as numbers;
+
+The last path component is the alias by default; `as name` replaces it. An
+alias belongs to its importing file. A local path `myapp::math` resolves to
+<project root>/math.kyo. A standard path `std::io` resolves to std/io.kyo
+beside the compiler installation. `unsafe` is allowed as a path component.
+Imports recurse, each canonical file is compiled once, and cycles are errors.
+Duplicate aliases in one file are errors. External packages and versioned
+dependencies are not defined by this format.
+
+The compiler automatically loads std/string.kyo so the `string` type and
+string literals exist without an explicit import. Its functions still need
+`import std::string;`. Other std modules are loaded only when imported.
+
+2. Lexical rules
+----------------
+The source is scanned as bytes. Identifiers start with an ASCII letter or `_`
+and continue with ASCII letters, digits, or `_`. They are case sensitive and
+limited to 511 bytes. Whitespace separates tokens. `//` comments run through
+the end of a line; `/* ... */` comments cannot nest.
+
+Integer literals are decimal digits with no type suffix. A leading `-` is a
+unary operator. The expression type is i64. The signed i64 range is accepted,
+including -9223372036854775808; larger magnitudes are rejected.
+
+Strings use double quotes. Escapes are `\n`, `\t`, `\r`, `\0`, `\"`, and `\\`.
+An embedded zero is data, not a terminator. The current scanner permits a
+literal newline in a string. Literal length is limited to 512 bytes. The
+compiler treats strings as bytes and does not validate UTF-8.
+
+Reserved words: as, break, continue, else, for, function, i32, i64, if,
+import, in, private, return, step, struct, syscall, u8, unsafe, val, var,
+void, while. A legacy `print` token still exists internally, but the current
+scanner treats `print` as an identifier; use std::io for output. There are no
+boolean literals or a bool type.
+
+Operators and punctuation: + - * / % = == != < <= > >= ! && || & -> ..
+:: . ; , : ( ) { } [ ]. Semicolons end declarations and simple statements.
+
+3. Types and values
+-------------------
+Primitive value types are u8, i32, and i64. `void` denotes no value and is
+the default function result type. A struct declaration defines a named type:
+
+    struct pair { left: i64; right: i64; }
+
+Each field has `name: type;`. Prefix `private` restricts field access to the
+module declaring that struct. Struct names and functions become usable after
+their declarations; forward declarations are not supported.
+
+Pointer types are written `*T` or `T*`; the leading form is conventional.
+`*struct_type` is a managed pointer. Pointers to primitive values are raw.
+Nested pointers to structs are currently rejected. There is no null literal,
+array type, generic type, union, enum, interface, or function value.
+
+A struct literal supplies every field in declaration order:
+
+    pair { left: 2, right: 3 }
+
+The compiler checks initializer, assignment, argument, and return types.
+Integer values can convert among u8, i32, and i64; narrowing keeps the low
+8 or 32 bits. u8 is unsigned and i32 is signed. Struct values do not convert
+to other structs. An implicit conversion from i64, i32, or u8 to string exists
+only for arguments to a parameter of type string; the decimal formatting
+functions live in std/string.kyo. Raw pointers do not convert to string.
+
+4. Bindings and scope
+---------------------
+Bindings can occur at top level or in a function body:
+
+    var count = 1;
+    val title = "Kyoto";
+    var small: u8 = 7;
+    i64 legacy = 2;
+
+`var` and `val` require an initializer; their type is inferred unless given
+after `:`. A type-first declaration may omit an initializer, except for a
+managed struct pointer. `val` prohibits rebinding the name; it does not make
+the object reached through a pointer immutable. `var` and type-first bindings
+are mutable. Repeating a name in the same scope is an error. Function
+parameters are local bindings. Globals are initialized before main, with
+imported modules processed before the importing file.
+
+5. Functions and methods
+------------------------
+Syntax:
+
+    function add(a: i64, b: i64) -> i64 { return a + b; }
+    function greet() { return; }
+    unsafe function raw_read(p: *u8) -> u8 { return p[0]; }
+
+The result arrow may be omitted for void. A non-void `return` needs a value;
+void functions allow `return;` or reaching the closing brace. Calls take at
+most six parameters in the current backend. Functions are resolved by name
+within the current module, or through an import alias with `::`.
+
+Methods have a named receiver before the method name:
+
+    function (item: pair) sum() -> i64 { return item.left + item.right; }
+    function (item: *pair) set(x: i64) { item.left = x; }
+    private function (item: pair) secret() -> i64 { return item.left; }
+
+The receiver name is arbitrary. A method must be declared in the same module
+as its struct. `private` methods are callable only inside that module. Calls
+use `value.sum()` or `value.set(3)`. A pointer receiver can be invoked on an
+addressable value by taking its address automatically; a value receiver called
+through a pointer receives a copy. Defining both receiver forms with the same
+method name triggers a warning and dispatches by caller type. Mixing value
+and pointer receivers under different method names also triggers a warning.
+`private` currently applies to methods; a private free function is rejected.
+
+6. Statements and control flow
+------------------------------
+A body is `{ statement* }`. Supported statements are bindings, assignments,
+function/method calls, `return`, `unsafe { ... }`, `if`, `while`, `for`,
+`break`, and `continue`. Assignments use `=`, including `name = expr;`,
+`name.field = expr;`, `name[index] = expr;`, and `*pointer = expr;` where
+permitted by the type and safety rules. A call used as a statement ends in `;`.
+
+    if (condition) { ... } else { ... }
+    while (condition) { ... }
+    for (i64 i in 0..5 step 1) { ... }
+
+Conditions are expressions; zero is false and nonzero is true. `else` requires
+a braced block; there is no dedicated `else if` grammar. A for range includes
+both endpoints. `step` is optional and defaults to 1. A descending range is
+selected only when both bounds are integer literals and start > end. `break`
+and `continue` are valid only in a loop; `continue` in a for loop still runs
+the step expression.
+
+7. Expressions
+--------------
+Primary forms: integer literal, string literal, identifier, call,
+`alias::name(...)`, struct literal, parenthesized expression, `alloc(expr)`
+and `syscall(...)`. Postfix forms: `expr.field`, `expr.method(...)`, and
+`expr[index]`. Prefix forms: `-expr`, `!expr`, `&expr`, and `*expr`.
+
+Binary precedence, from lowest to highest:
+    1  ||
+    2  &&
+    3  == !=
+    4  < <= > >=
+    5  + -
+    6  * / %
+
+Operators at the same precedence associate left to right. `&&` and `||`
+short circuit and produce i64 truth values (0 or 1). Comparisons produce
+i64 truth values. `%` is signed remainder. Structs cannot be used as binary
+arithmetic operands. Pointers of the same type can be compared with == or !=.
+Raw pointer arithmetic (+/- an integer, with element-size scaling) requires
+unsafe. Managed struct pointers do not support arithmetic.
+
+8. Values, pointers, and memory
+------------------------------
+A struct value `T` has value semantics: assignment, argument passing, return,
+and storage in another struct copy its fields recursively. `&value` creates
+a managed `*T` referring to the original value. `*managed_pointer` reads a
+copy; writing through it updates the original. Reassigning a `T` updates its
+existing box, so pointers previously taken to it continue to see the new
+value. A pointer to a struct field likewise continues to refer to that field
+after the parent value is reassigned. The compiler's managed allocations are
+traced by a nonmoving, conservative mark-and-sweep GC in the current runtime.
+Stack and global roots are scanned. Reachability may retain an object longer
+than necessary; programs do not explicitly free managed values.
+
+Raw allocation via `alloc(size)` returns raw bytes and requires unsafe.
+Raw pointer address-taking, dereferencing, indexing, arithmetic, and syscall
+require an `unsafe` block or an `unsafe function`. Calls to an unsafe function
+also require unsafe context. A managed struct's `&` and `*` operations are
+safe. `unsafe` permits these operations; it does not add bounds checks or
+change the ownership of raw memory. The program is responsible for valid raw
+addresses and indexes.
+
+9. Standard interface and target
+--------------------------------
+The built-in `string` type is defined as a struct in std/string.kyo with
+private data and length fields. String literals are static values. The std
+functions `string::concat`, `string::size`, `string::equals`, and
+`string::byte_at` provide managed construction and byte operations. `io::print`
+accepts a string (or an implicitly converted integer), writes exactly its
+byte length, and does not append a newline. Other standard modules, including
+std::buffer and std::unsafe::mem, are separate imports. Their APIs are in the
+source files and are not language keywords.
+
+The current target is Linux x86-64. `function main()` or
+`function main() -> i64` is the program entry point. A void main exits with
+status 0; an i64 result is passed to the Linux exit syscall. The generated
+program does not link libc. A raw syscall is Linux-specific. The bootstrap
+compiler has no other backend in the current build.
+
+10. Compiler interface and diagnostics
+--------------------------------------
+    kyoto build main.kyo -o program
+    kyoto run main.kyo
+    kyoto check main.kyo
+    kyoto symbols main.kyo
+    kyoto query definition main.kyo LINE COLUMN
+    kyoto query hover main.kyo LINE COLUMN
+    kyoto query complete main.kyo LINE COLUMN
+    kyoto lsp
+
+`build` accepts multiple source paths and produces an ELF executable; `run`
+builds and runs one file. Invoking `kyoto main.kyo` without a subcommand emits
+out.s. `check` emits newline-delimited JSON diagnostics. `symbols` and `query`
+provide editor data; `--stdin` on these commands analyzes unsaved text for
+the named source file, while imports still read from disk. Diagnostic lines
+and columns are one-based byte positions; offsets are zero-based UTF-8 bytes,
+and end positions are exclusive. LSP positions are converted to UTF-16.
+
+The implementation currently does not define concurrency, exception handling,
+external package resolution, a stable ABI, cross-platform code generation,
+floating-point types, or user-defined generics. These are outside this
+implemented-language specification rather than implied future syntax.

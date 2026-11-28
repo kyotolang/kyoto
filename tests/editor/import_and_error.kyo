@@ -1,0 +1,3 @@
+import kyoto::tests::editor::imported_error;
+
+function main() -> i64 { return "root error"; }

@@ -1,0 +1,35 @@
+import std::io;
+import std::unsafe::mem as memory;
+
+// Line comment for editor coloring.
+/* Block comment for editor coloring. */
+struct sample {
+    private data: *u8;
+    value: i64;
+}
+
+unsafe function first(data: *u8) -> u8 {
+    return data[0];
+}
+
+function main() -> i64 {
+    val escapes = "line\n\t\r\0\"\\end";
+    var result: i64 = 0;
+    unsafe {
+        var data = alloc(1);
+        memory::memset(data, 65, 1);
+        result = first(data);
+    }
+    for (i64 i in 0..0) {
+        result = result + i;
+    }
+    while (result < 65) {
+        result = result + 1;
+    }
+    if (result == 65) {
+        io::print("editor syntax works\n");
+    } else {
+        return 1;
+    }
+    return 0;
+}

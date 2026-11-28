@@ -1,0 +1,12 @@
+union outcome { ok: i64; error: string; empty; }
+
+function main() -> i64 {
+    val good = outcome::ok(42);
+    if (!good.is_ok || good.is_error || good.ok != 42 || good.tag != 0) { return 1; }
+    val bad = outcome::error("failure");
+    if (!bad.is_error || bad.tag != 1) { return 2; }
+    val text = bad.error;
+    val none = outcome::empty();
+    if (!none.is_empty || none.tag != 2) { return 3; }
+    return 0;
+}

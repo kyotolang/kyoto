@@ -1,0 +1,14 @@
+import std::io;
+import std::unsafe::mem;
+
+function main() -> i64 {
+    unsafe {
+        var bytes = alloc(4);
+        mem::memset(bytes, 65, 4);
+        if (bytes[0] != 65) {
+            return 1;
+        }
+    }
+    io::print("unsafe works\n");
+    return 0;
+}

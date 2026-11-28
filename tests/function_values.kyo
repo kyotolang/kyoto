@@ -1,0 +1,20 @@
+function twice(value: i64) -> i64 { return value * 2; }
+function apply(callback: function(i64) -> i64, value: i64) -> i64 {
+    return callback(value);
+}
+function choose() -> function(i64) -> i64 { return twice; }
+unsafe function raw(value: i64) -> i64 { return value + 1; }
+
+function main() -> i64 {
+    val callback = twice;
+    if (apply(callback, 21) != 42) { return 1; }
+    val selected = choose();
+    if (selected(8) != 16) { return 2; }
+    var absent: function(i64) -> i64 = null;
+    if (absent != null) { return 3; }
+    absent = callback;
+    if (absent(3) != 6) { return 4; }
+    val dangerous: unsafe function(i64) -> i64 = raw;
+    unsafe { if (dangerous(9) != 10) { return 5; } }
+    return 0;
+}

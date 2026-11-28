@@ -1,52 +1,274 @@
-//
-// Created by chernyavskiy on 2/6/26.
-//
-
 #include <internal/parser/statement.h>
-
+#include <internal/parser/parser.h>
+#include <string.h>
 #include <internal/global/global.h>
 #include <internal/parser/match.h>
+#include <internal/parser/module.h>
 #include <internal/scanner/scanner.h>
 #include <internal/scanner/token.h>
 #include <internal/sym/symbol.h>
 #include <internal/util/util.h>
 
-int parse_type(void) {
-    int type;
+int parse_generic_instance(int id)
+{
+    int count = generic_parameter_count(id);
+    if (!count)
+        return id;
+    match(T_LT, "<");
+    int args[4];
+    for (int i = 0; i < count; i++)
+    {
+        args[i] = parse_type();
+        if (i + 1 < count)
+            match(T_COMMA, ",");
+    }
+    match(T_GT, ">");
+    return instantiate_struct(id, args, count);
+}
 
-    switch (Token.token) {
+int parse_type(void)
+{
+    int type, pointers = 0;
+    while (Token.token == T_STAR)
+    {
+        pointers++;
+        scan(&Token);
+    }
+    if (Token.token == T_FUNCTION || Token.token == T_UNSAFE)
+    {
+        int unsafe_fn = Token.token == T_UNSAFE;
+        if (unsafe_fn)
+            scan(&Token);
+        match(T_FUNCTION, "function");
+        match(T_LPAREN, "(");
+        int params[6], count = 0;
+        while (Token.token != T_RPAREN)
+        {
+            if (count == 6)
+                fatalf("at most six function parameters are supported\n");
+            params[count++] = parse_type();
+            if (Token.token != T_COMMA)
+                break;
+            scan(&Token);
+        }
+        match(T_RPAREN, ")");
+        int result = TYPE_VOID;
+        if (Token.token == T_ARROW)
+        {
+            scan(&Token);
+            result = parse_type();
+        }
+        type = function_type(params, count, result, unsafe_fn);
+    }
+    else if (Token.token == T_ARRAY)
+    {
+        scan(&Token);
+        match(T_LT, "<");
+        int element = parse_type();
+        if (element == TYPE_VOID || element == TYPE_NULL || is_array(element))
+            fatalf("invalid array element type on line %d\n", Line);
+        match(T_GT, ">");
+        type = array_of(element);
+    }
+    else if (Token.token == T_IDENT)
+    {
+        char name[TEXTLEN + 1];
+        strcpy(name, Text);
+        source_span name_span = Token.span;
+        scan(&Token);
+        int id, parameter = resolve_generic_parameter(name);
+        if (parameter >= 0)
+        {
+            type = parameter;
+            goto type_suffix;
+        }
+        if (Token.token == T_SCOPE)
+        {
+            scan(&Token);
+            if (Token.token != T_IDENT)
+                fatalf("type name expected after ::\n");
+            name_span.end = Token.span.end;
+            id = resolve_qualified(name, Text, name_span);
+            scan(&Token);
+        }
+        else
+            id = resolve_name(name);
+        if (id < 0 || (Gsym[id].stype != S_STRUCT && Gsym[id].stype != S_ENUM && Gsym[id].stype != S_UNION && Gsym[id].stype != S_INTERFACE))
+        {
+            diagnostic_at(name_span);
+            fatalf("unknown type %s on line %d\n", name, Line);
+        }
+        reference_symbol(id, name_span);
+        if (Gsym[id].stype == S_STRUCT && generic_parameter_count(id))
+            id = parse_generic_instance(id);
+        type = (Gsym[id].stype == S_ENUM ? TYPE_ENUM_BASE :
+                Gsym[id].stype == S_UNION ? TYPE_UNION_BASE :
+                Gsym[id].stype == S_INTERFACE ? TYPE_INTERFACE_BASE : TYPE_STRUCT_BASE) + id;
+    }
+    else
+    {
+        switch (Token.token)
+        {
         case T_VOID:
             type = TYPE_VOID;
+            break;
+        case T_U8:
+            type = TYPE_U8;
             break;
         case T_I32:
             type = TYPE_I32;
             break;
+        case T_I64:
+            type = TYPE_I64;
+            break;
+        case T_BOOL:
+            type = TYPE_BOOL;
+            break;
         default:
-            fatalf("expected type on line %d\n", Line);
+            fatalf("type expected on line %d\n", Line);
+        }
+        scan(&Token);
     }
-
-    scan(&Token);
+type_suffix:
+    while (Token.token == T_STAR)
+    {
+        pointers++;
+        scan(&Token);
+    }
+    if (pointers && (is_array(type) || is_enum(type) || is_union(type) ||
+                     is_function_type(type) || is_type_parameter(type) || is_interface(type)))
+        fatalf("pointers to arrays, enums, unions and functions are not supported\n");
+    if (pointers > 1 && type >= TYPE_STRUCT_BASE)
+        fatalf("nested pointers to structs are not supported yet\n");
+    while (pointers--)
+        type = pointer_to(type);
     return type;
 }
-
-ast_node *function_declaration(void) {
-    ast_node *tree;
-    int name;
-    int return_type = TYPE_VOID;
-
-    match(T_FUNCTION, "function");
-    match_ident();
-    name = addglob(Text);
-
-    match_lparen();
-    match_rparen();
-
-    if (Token.token == T_ARROW) {
+int new_local_offset(int type)
+{
+    (void)type;
+    LocalOffset += 8;
+    return -LocalOffset;
+}
+ast_node *function_declaration(void)
+{
+    int id, ret = TYPE_VOID, params = 0;
+    int is_private = Token.token == T_PRIVATE;
+    if (is_private)
         scan(&Token);
-        return_type = parse_type();
+    int is_unsafe = Token.token == T_UNSAFE;
+    if (is_unsafe)
+        scan(&Token);
+    match(T_FUNCTION, "function");
+    int receiver_type = 0, receiver_pointer = 0, receiver_struct = -1;
+    char receiver_name[TEXTLEN + 1] = "";
+    source_span receiver_span = {0};
+    if (Token.token == T_LPAREN)
+    {
+        scan(&Token);
+        receiver_span = Token.span;
+        match_ident();
+        strcpy(receiver_name, Text);
+        match(T_COLON, ":");
+        if (Token.token == T_STAR)
+        {
+            receiver_pointer = 1;
+            scan(&Token);
+        }
+        receiver_type = parse_type();
+        if (receiver_type < TYPE_STRUCT_BASE)
+            fatalf("method receiver must be a struct on line %d\n", Line);
+        receiver_struct = receiver_type - TYPE_STRUCT_BASE;
+        if (strcmp(struct_module(receiver_struct), ModulePrefix))
+            fatalf("method must be declared in the struct module on line %d\n", Line);
+        match(T_RPAREN, ")");
     }
-
-    tree = compound_statement();
-
-    return make_function_node(tree, name, return_type);
+    else if (is_private)
+        fatalf("private function needs a receiver on line %d\n", Line);
+    source_span name_span = Token.span;
+    match_ident();
+    char full[TEXTLEN + 1];
+    if (receiver_struct >= 0)
+    {
+        if (snprintf(full, sizeof(full), "%s__%s__%c", Gsym[receiver_struct].name, Text, receiver_pointer ? 'p' : 'v') >= (int)sizeof(full))
+            fatalf("method name too long\n");
+        if (find_method(receiver_struct, Text, receiver_pointer) >= 0)
+            fatalf("duplicate method %s on line %d\n", Text, Line);
+        if (find_method(receiver_struct, Text, !receiver_pointer) >= 0)
+            fprintf(stderr, "warning: both value and pointer receivers define %s on line %d\n", Text, Line);
+        else if (has_method_receiver(receiver_struct, !receiver_pointer) &&
+                 !has_method_receiver(receiver_struct, receiver_pointer))
+            fprintf(stderr, "warning: mixed value and pointer receivers for %s on line %d\n",
+                    Gsym[receiver_struct].name, Line);
+    }
+    else if (ModulePrefix[0])
+    {
+        if (snprintf(full, sizeof(full), "%s__%s", ModulePrefix, Text) >= sizeof(full))
+            fatalf("function name too long\n");
+    }
+    else
+        strcpy(full, Text);
+    char label[TEXTLEN + 1];
+    strcpy(label, Text);
+    if (findglob(full) >= 0)
+        fatalf("duplicate function %s\n", full);
+    id = addglob(full, TYPE_VOID, S_FUNC, 0);
+    Gsym[id].unsafe_fn = is_unsafe;
+    if (receiver_struct >= 0)
+    {
+        Gsym[id].method_owner = receiver_struct + 1;
+        Gsym[id].method_pointer = receiver_pointer;
+        Gsym[id].method_private = is_private;
+        Gsym[id].method_name = strdup(label);
+    }
+    Functionid = id;
+    freeloclsyms();
+    if (receiver_struct >= 0)
+    {
+        int param_type = receiver_pointer ? pointer_to(receiver_type) : receiver_type;
+        Gsym[id].param_types[params] = param_type;
+        int param_id = addlocl(receiver_name, param_type, S_VAR, C_PARAM, 1, new_local_offset(param_type));
+        declare_symbol(param_id, receiver_span, receiver_name);
+        params++;
+    }
+    match(T_LPAREN, "(");
+    while (Token.token != T_RPAREN)
+    {
+        char name[TEXTLEN + 1];
+        int type;
+        if (params == 6)
+            fatalf("at most six parameters are supported\n");
+        source_span param_span = Token.span;
+        match_ident();
+        strcpy(name, Text);
+        match(T_COLON, ":");
+        type = parse_type();
+        Gsym[id].param_types[params] = type;
+        int param_id = addlocl(name, type, S_VAR, C_PARAM, 1, new_local_offset(type));
+        declare_symbol(param_id, param_span, name);
+        params++;
+        if (Token.token != T_COMMA)
+            break;
+        scan(&Token);
+    }
+    match(T_RPAREN, ")");
+    if (Token.token == T_ARROW)
+    {
+        scan(&Token);
+        ret = parse_type();
+    }
+    Gsym[id].type = ret;
+    Gsym[id].nparams = params;
+    Gsym[id].endlabel = next_label();
+    declare_symbol(id, name_span, label);
+    int previous_unsafe = UnsafeDepth;
+    UnsafeDepth = is_unsafe;
+    int previous_loop = LoopDepth;
+    LoopDepth = 0;
+    ast_node *body = compound_statement();
+    Gsym[id].size = LocalOffset;
+    LoopDepth = previous_loop;
+    finish_function(id, ScannerPreviousEnd.offset);
+    UnsafeDepth = previous_unsafe;
+    return make_function_node(body, id, ret);
 }

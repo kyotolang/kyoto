@@ -1,0 +1,5 @@
+function main() -> i64 {
+    var broken = ;
+    var other: i64 = "bad";
+    return 0;
+}

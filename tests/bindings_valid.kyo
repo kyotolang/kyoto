@@ -1,0 +1,11 @@
+import std::io;
+
+function main() -> i64 {
+    val greeting = "bindings work\n";
+    var message = greeting;
+    message = "bindings work\n";
+    io::print(message);
+    i64 old_style = 1;
+    var result: i64 = old_style - 1;
+    return result;
+}
