@@ -202,13 +202,9 @@ endif()
 install(TARGETS kyoto
         RUNTIME DESTINATION bin
 )
-set(kyoto_default_stdlib "${CMAKE_SOURCE_DIR}/../std")
-if(NOT EXISTS "${kyoto_default_stdlib}/string.kyo" AND EXISTS "${CMAKE_SOURCE_DIR}/std/string.kyo")
-    set(kyoto_default_stdlib "${CMAKE_SOURCE_DIR}/std")
-endif()
-set(KYOTO_STDLIB_DIR "${kyoto_default_stdlib}" CACHE PATH "Kyoto standard library checkout to install")
+set(KYOTO_STDLIB_DIR "${CMAKE_SOURCE_DIR}/std" CACHE PATH "Kyoto standard library directory to install")
 install(DIRECTORY "${KYOTO_STDLIB_DIR}/" DESTINATION std FILES_MATCHING PATTERN "*.kyo"
-        PATTERN ".git" EXCLUDE PATTERN ".idea" EXCLUDE)
+        PATTERN ".git" EXCLUDE PATTERN ".idea" EXCLUDE PATTERN "drafts" EXCLUDE)
 install(FILES editor/server.js DESTINATION editor)
 if(WIN32)
     install(FILES README.md DESTINATION .)

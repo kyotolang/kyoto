@@ -44,7 +44,9 @@ cmake --install build-linux --prefix "$PWD/build-linux/install"
 ./build-linux/install/bin/kyoto run examples/stdlib_demo.kyo
 ```
 
-CMake uses the neighboring `../std` checkout by default and falls back to `std/` in this repository when available. Set `-DKYOTO_STDLIB_DIR=/path/to/std` to select the library to **install**. When using an uninstalled compiler, set `KYOTO_STDLIB=/path/to/std` if the library is outside the compiler's ancestor directories. Node.js is required for `kyoto lsp`. CTest runs the VS Code client integration test when its checkout is available at `../ide/vscode` or at the path set with `-DKYOTO_VSCODE_DIR=/path/to/vscode`.
+CMake installs the standard library from this repository's `std/` directory. Use `-DKYOTO_STDLIB_DIR=/path/to/std` to install a different copy. If an existing build cache points at the old standalone checkout, run `cmake -S . -B <build-dir> -U KYOTO_STDLIB_DIR` to pick up the new default. For an uninstalled compiler, set `KYOTO_STDLIB=/path/to/std` when the library is outside the compiler's parent directories. [Standard library reference](std/README.md)
+
+Node.js is required for `kyoto lsp`. CTest runs the VS Code client integration test when the separate editor checkout is available at `../ide/vscode` or the path set with `-DKYOTO_VSCODE_DIR=/path/to/vscode`.
 
 ### Build a Windows executable from Linux
 
