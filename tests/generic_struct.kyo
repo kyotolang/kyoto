@@ -1,15 +1,30 @@
+import kyoto::tests::generic_node as nodes;
+import std::string as text;
+
 struct box<T> { value: T; }
 struct pair<A, B> { left: A; right: B; }
+function (item: pair<A, B>) first() -> A { return item.left; }
 
 function main() -> i64 {
     val first = box<i64>{ value: 9 };
     val second = pair<bool, box<i64>>{ left: true, right: first };
     if (second.left != true) { return 1; }
     if (second.right.value != 9) { return 2; }
+    if (!second.first()) { return 4; }
     unsafe {
         val storage = array<box<i64>>(2);
         storage[0] = first;
         if (storage[0].value != 9) { return 3; }
     }
+    val tail = nodes::number(null, 41);
+    val head = nodes::number(tail, 7);
+    val following = head.next();
+    following.set(42);
+    if (tail.get() != 42 || head.next().next() != null || head.last() != tail) { return 5; }
+    if (!text::equals(head.name(), "node")) { return 6; }
+
+    val words = nodes::word("before");
+    words.set("after");
+    if (!text::equals(words.get(), "after") || words.next() != null) { return 7; }
     return 0;
 }

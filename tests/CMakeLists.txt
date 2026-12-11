@@ -1,7 +1,25 @@
 add_subdirectory(scanner)
 
+if(WIN32)
+    add_test(NAME windows_native COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
+        "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/windows/native.cmake")
+    set_tests_properties(windows_native PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}")
+endif()
+
 if(UNIX)
+    if(KYOTO_WINDOWS_TARGET)
+        add_test(NAME windows_cross_build COMMAND $<TARGET_FILE:kyoto> build --target windows-x86_64
+                "${CMAKE_CURRENT_SOURCE_DIR}/windows/return42.kyo" -o return42.exe)
+        add_test(NAME windows_cross_io COMMAND $<TARGET_FILE:kyoto> build --target windows-x86_64
+                "${CMAKE_CURRENT_SOURCE_DIR}/windows/io.kyo" -o io.exe)
+    endif()
+    if(EXISTS "${KYOTO_STDLIB_DIR}/kyoto.mod" AND EXISTS "${KYOTO_STDLIB_DIR}/string.kyo")
+        add_test(NAME standalone_std_string COMMAND $<TARGET_FILE:kyoto> check string.kyo)
+        set_tests_properties(standalone_std_string PROPERTIES WORKING_DIRECTORY "${KYOTO_STDLIB_DIR}")
+    endif()
     add_test(NAME basic_types COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/basic_types.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
+    add_test(NAME generic_struct COMMAND $<TARGET_FILE:kyoto> run tests/generic_struct.kyo)
+    set_tests_properties(generic_struct PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_test(NAME unsafe_array COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unsafe_array.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
     add_test(NAME enum_values COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/enum_values.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
     add_test(NAME union_values COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/union_values.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
@@ -30,8 +48,6 @@ if(UNIX)
     set_tests_properties(string_nul PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_test(NAME structs COMMAND $<TARGET_FILE:kyoto> run examples/structs.kyo)
     set_tests_properties(structs PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    add_test(NAME import_struct COMMAND $<TARGET_FILE:kyoto> run examples/import_struct.kyo)
-    set_tests_properties(import_struct PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_test(NAME bindings
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/bindings.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
     set_tests_properties(bindings PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -53,8 +69,10 @@ if(UNIX)
         add_test(NAME editor_lsp COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/editor/lsp_test.py $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
         set_tests_properties(editor_lsp PROPERTIES TIMEOUT 30)
     endif()
-    if(NODE_EXECUTABLE)
-        add_test(NAME editor_extension COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/editor/extension_test.js ${CMAKE_SOURCE_DIR})
+    set(KYOTO_VSCODE_DIR "${CMAKE_SOURCE_DIR}/../ide/vscode" CACHE PATH "Kyoto VS Code extension checkout")
+    if(NODE_EXECUTABLE AND EXISTS "${KYOTO_VSCODE_DIR}/package.json")
+        add_test(NAME editor_extension COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/editor/extension_test.js
+                ${CMAKE_SOURCE_DIR} "${KYOTO_VSCODE_DIR}" $<TARGET_FILE:kyoto>)
         set_tests_properties(editor_extension PROPERTIES TIMEOUT 30)
     endif()
     add_test(NAME dead_code

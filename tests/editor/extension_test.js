@@ -6,8 +6,7 @@ const path = require('node:path');
 const Module = require('node:module');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 
-const root = process.argv[2];
-const extensionRoot = path.join(root, 'editor', 'vscode');
+const [root, extensionRoot, compiler] = process.argv.slice(2);
 const manifest = JSON.parse(fs.readFileSync(path.join(extensionRoot, 'package.json'), 'utf8'));
 const language = JSON.parse(fs.readFileSync(path.join(extensionRoot, 'language-configuration.json'), 'utf8'));
 const grammar = JSON.parse(fs.readFileSync(path.join(extensionRoot, 'syntaxes', 'kyoto.tmLanguage.json'), 'utf8'));
@@ -15,7 +14,7 @@ assert.equal(manifest.contributes.languages[0].id, 'kyoto');
 assert.ok(manifest.contributes.languages[0].extensions.includes('.kyo'));
 assert.equal(grammar.scopeName, 'source.kyoto');
 assert.equal(language.comments.lineComment, '//');
-const file = path.join(root, 'examples', 'import_demo.kyo');
+const file = path.join(root, 'tests', 'editor', 'imports.kyo');
 const fileUri = pathToFileURL(file).href;
 let source = fs.readFileSync(file, 'utf8');
 const diagnostics = new Map();
@@ -33,7 +32,7 @@ const vscode = {
     workspace: {
         workspaceFolders: [{ uri: { fsPath: root, toString: () => pathToFileURL(root).href } }],
         textDocuments: [document],
-        getConfiguration: () => ({ get: () => '' }),
+        getConfiguration: () => ({ get: () => compiler }),
         onDidOpenTextDocument: callback => { events.open = callback; return { dispose }; },
         onDidChangeTextDocument: callback => { events.change = callback; return { dispose }; },
         onDidSaveTextDocument: callback => { events.save = callback; return { dispose }; },
@@ -73,7 +72,7 @@ Module._load = function (request, parent, isMain) {
     if (request === 'vscode') return vscode;
     return originalLoad.call(this, request, parent, isMain);
 };
-const extension = require(path.join(root, 'editor', 'vscode', 'extension.js'));
+const extension = require(path.join(extensionRoot, 'extension.js'));
 Module._load = originalLoad;
 
 async function waitFor(predicate) {
@@ -98,7 +97,7 @@ async function waitFor(predicate) {
         const hover = await providers.hover.provideHover(document, position);
         assert.match(hover.contents.value, /double\(value: i64\)/);
         const definition = await providers.definition.provideDefinition(document, position);
-        assert.equal(definition.uri.fsPath, path.join(root, 'demo', 'math.kyo'));
+        assert.equal(definition.uri.fsPath, path.join(root, 'tests', 'editor', 'imported_math.kyo'));
 
         source = 'import std::io;\nfunction main() -> i64 {\n    io::\n}\n';
         document.version++;

@@ -5,7 +5,7 @@
 
 #include <internal/scanner/scanner.h>
 #include <internal/scanner/token.h>
-#include <sys/errno.h>
+#include <errno.h>
 
 #include <internal/global/global.h>
 #include <internal/util/util.h>

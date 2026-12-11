@@ -8,7 +8,7 @@ from pathlib import Path
 
 compiler = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2]).resolve()
-document = root / "examples" / "import_demo.kyo"
+document = root / "tests" / "editor" / "imports.kyo"
 uri = document.as_uri()
 process = subprocess.Popen(
     [str(compiler), "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -79,7 +79,7 @@ try:
         "textDocument": {"uri": uri}, "position": position,
     }})
     definition = until(lambda message: message.get("id") == 3)["result"]
-    assert definition["uri"] == (root / "demo" / "math.kyo").as_uri()
+    assert definition["uri"] == (root / "tests" / "editor" / "imported_math.kyo").as_uri()
     assert definition["range"]["start"] == {"line": 0, "character": 9}
 
     send({"id": 4, "method": "textDocument/hover", "params": {
@@ -88,7 +88,7 @@ try:
     hover = until(lambda message: message.get("id") == 4)["result"]
     assert "double(value: i64)" in hover["contents"]["value"]
 
-    imported = root / "demo" / "math.kyo"
+    imported = root / "tests" / "editor" / "imported_math.kyo"
     imported_uri = imported.as_uri()
     imported_source = imported.read_text(encoding="utf-8")
     send({"method": "textDocument/didOpen", "params": {"textDocument": {

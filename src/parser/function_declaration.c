@@ -150,8 +150,41 @@ int new_local_offset(int type)
     LocalOffset += 8;
     return -LocalOffset;
 }
-ast_node *function_declaration(void)
+static int parse_method_receiver(generic_method_scope *scope, int specialization, int *owner)
 {
+    int generic = Token.token == T_IDENT ? resolve_name(Text) : -1;
+    if (generic < 0 || Gsym[generic].stype != S_STRUCT || !generic_parameter_count(generic))
+        return parse_type();
+
+    reference_symbol(generic, Token.span);
+    scan(&Token);
+    match(T_LT, "<");
+    scope->count = generic_parameter_count(generic);
+    if (specialization >= 0)
+        generic_struct_arguments(specialization, scope->types);
+    for (int i = 0; i < scope->count; i++)
+    {
+        if (Token.token != T_IDENT)
+            fatalf("receiver type parameter expected on line %d\n", Line);
+        for (int j = 0; j < i; j++)
+            if (!strcmp(scope->names[j], Text))
+                fatalf("duplicate receiver type parameter %s on line %d\n", Text, Line);
+        strcpy(scope->names[i], Text);
+        if (specialization < 0)
+            scope->types[i] = TYPE_PARAM_BASE + i;
+        scan(&Token);
+        if (i + 1 < scope->count)
+            match(T_COMMA, ",");
+    }
+    match(T_GT, ">");
+    *owner = specialization < 0 ? generic : specialization;
+    return TYPE_STRUCT_BASE + instantiate_struct(generic, scope->types, scope->count);
+}
+
+ast_node *function_declaration(int specialization)
+{
+    function_source source = save_function_source();
+    generic_method_scope scope = {0};
     int id, ret = TYPE_VOID, params = 0;
     int is_private = Token.token == T_PRIVATE;
     if (is_private)
@@ -175,10 +208,11 @@ ast_node *function_declaration(void)
             receiver_pointer = 1;
             scan(&Token);
         }
-        receiver_type = parse_type();
-        if (receiver_type < TYPE_STRUCT_BASE)
+        receiver_type = parse_method_receiver(&scope, specialization, &receiver_struct);
+        if (receiver_type < TYPE_STRUCT_BASE || receiver_type >= TYPE_STRUCT_POINTER_BASE)
             fatalf("method receiver must be a struct on line %d\n", Line);
-        receiver_struct = receiver_type - TYPE_STRUCT_BASE;
+        if (receiver_struct < 0)
+            receiver_struct = receiver_type - TYPE_STRUCT_BASE;
         if (strcmp(struct_module(receiver_struct), ModulePrefix))
             fatalf("method must be declared in the struct module on line %d\n", Line);
         match(T_RPAREN, ")");
@@ -192,11 +226,11 @@ ast_node *function_declaration(void)
     {
         if (snprintf(full, sizeof(full), "%s__%s__%c", Gsym[receiver_struct].name, Text, receiver_pointer ? 'p' : 'v') >= (int)sizeof(full))
             fatalf("method name too long\n");
-        if (find_method(receiver_struct, Text, receiver_pointer) >= 0)
+        if (find_declared_method(receiver_struct, Text, receiver_pointer) >= 0)
             fatalf("duplicate method %s on line %d\n", Text, Line);
-        if (find_method(receiver_struct, Text, !receiver_pointer) >= 0)
+        if (specialization < 0 && find_declared_method(receiver_struct, Text, !receiver_pointer) >= 0)
             fprintf(stderr, "warning: both value and pointer receivers define %s on line %d\n", Text, Line);
-        else if (has_method_receiver(receiver_struct, !receiver_pointer) &&
+        else if (specialization < 0 && has_method_receiver(receiver_struct, !receiver_pointer) &&
                  !has_method_receiver(receiver_struct, receiver_pointer))
             fprintf(stderr, "warning: mixed value and pointer receivers for %s on line %d\n",
                     Gsym[receiver_struct].name, Line);
@@ -221,6 +255,12 @@ ast_node *function_declaration(void)
         Gsym[id].method_private = is_private;
         Gsym[id].method_name = strdup(label);
     }
+    if (scope.count && specialization < 0)
+    {
+        Gsym[id].generic_method = 1;
+        remember_generic_method(id, source);
+    }
+    const generic_method_scope *previous_scope = set_generic_method_scope(scope.count ? &scope : NULL);
     Functionid = id;
     freeloclsyms();
     if (receiver_struct >= 0)
@@ -270,5 +310,7 @@ ast_node *function_declaration(void)
     LoopDepth = previous_loop;
     finish_function(id, ScannerPreviousEnd.offset);
     UnsafeDepth = previous_unsafe;
+    LoopDepth = previous_loop;
+    set_generic_method_scope(previous_scope);
     return make_function_node(body, id, ret);
 }

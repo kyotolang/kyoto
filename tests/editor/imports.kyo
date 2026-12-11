@@ -1,4 +1,4 @@
-import kyoto::demo::math as numbers;
+import kyoto::tests::editor::imported_math as numbers;
 import std::string as text;
 import std::io;
 

@@ -13,6 +13,7 @@ char Text[TEXTLEN + 1] = {0};
 
 struct symtable Gsym[NSYMBOLS];
 int Globs = 0;
+int GlobalSymbolLimit = NSYMBOLS - 1;
 int Locls = NSYMBOLS - 1;
 int Functionid = -1;
 int LocalOffset = 0;
@@ -20,6 +21,7 @@ int UnsafeDepth = 0;
 int LoopDepth = 0;
 const char *SourcePath = NULL;
 int CheckMode = 0;
+int WindowsTarget = 0;
 int ScannerActive = 0;
 source_pos ScannerCursor = {0, 1, 1};
 source_pos ScannerTokenStart = {0, 1, 1};

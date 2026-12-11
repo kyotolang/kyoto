@@ -25,7 +25,8 @@ function runCompiler(args, text) {
     try {
         for (const [uri, document] of documents) {
             const file = fileURLToPath(uri);
-            const target = path.join(overlay, file.slice(1));
+            const key = process.platform === 'win32' ? file.replace(/^([A-Za-z]):/, '$1/') : file.slice(1);
+            const target = path.join(overlay, key);
             fs.mkdirSync(path.dirname(target), { recursive: true });
             fs.writeFileSync(target, document.text, 'utf8');
         }

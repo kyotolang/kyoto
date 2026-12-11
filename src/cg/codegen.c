@@ -97,7 +97,7 @@ static int gen_syscall(ast_node *n)
 {
     int saved = cgsave(), position = 0;
     int argc = push_args(n->left, -1, &position);
-    int r = cgsyscall(argc);
+    int r = n->v.id ? cgcall(n->v.id == 1 ? "kyoto_io_write" : "kyoto_io_exit", argc) : cgsyscall(argc);
     cgrestore(saved);
     return r;
 }

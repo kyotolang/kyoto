@@ -1,0 +1,33 @@
+import std::string;
+
+unsafe function write(fd: i64, buf: *u8, len: i64) -> i64 {
+    return __runtime_write(fd, buf, len);
+}
+
+// Prints a string without adding a newline.
+// Returns bytes written, or a negative syscall error.
+function print(text: string) -> i64 {
+    i64 length = string::size(text);
+    i64 written = 0;
+    unsafe {
+    while (written < length) {
+        i64 n = write(1, string::bytes(text) + written, length - written);
+        if (n <= 0) {
+            return n;
+        }
+        written = written + n;
+    }
+    }
+    return written;
+}
+
+function println(text: string) -> i64 {
+    return print(string::concat(text, "\n"));
+}
+
+function exit(status: i64) -> void {
+    unsafe {
+    val result = __runtime_exit(status);
+    }
+    return;
+}

@@ -32,6 +32,7 @@ struct symtable
     int method_owner;   // struct symbol id + 1; zero for ordinary functions
     int method_pointer;
     int method_private;
+    int generic_method;
     char *method_name;
     const char *source_path;
     source_span declaration;
@@ -46,6 +47,7 @@ extern_ char Text[TEXTLEN + 1];
 
 extern_ struct symtable Gsym[NSYMBOLS];
 extern_ int Globs;
+extern_ int GlobalSymbolLimit;
 extern_ int Locls;
 extern_ int Functionid;
 extern_ int LocalOffset;
@@ -53,6 +55,7 @@ extern_ int UnsafeDepth;
 extern_ int LoopDepth;
 extern_ const char *SourcePath;
 extern_ int CheckMode;
+extern_ int WindowsTarget;
 extern_ int ScannerActive;
 extern_ source_pos ScannerCursor;
 extern_ source_pos ScannerTokenStart;

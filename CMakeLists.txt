@@ -120,6 +120,65 @@ add_executable(kyoto
         src/editor/query.c
 )
 
+if(NOT WIN32)
+set(kyoto_runtime_object "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/kyoto-runtime.o")
+add_custom_command(OUTPUT "${kyoto_runtime_object}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+        COMMAND "${CMAKE_C_COMPILER}" -std=c99 -ffreestanding -fno-builtin -fno-stack-protector
+                -ffunction-sections -fdata-sections -c "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/gc.c"
+                -o "${kyoto_runtime_object}"
+        DEPENDS src/runtime/gc.c
+        VERBATIM
+)
+add_custom_target(kyoto_runtime_object DEPENDS "${kyoto_runtime_object}")
+add_dependencies(kyoto kyoto_runtime_object)
+install(FILES "${kyoto_runtime_object}" DESTINATION bin)
+endif()
+
+option(KYOTO_WINDOWS_TARGET "Enable Linux-to-Windows x86-64 cross-compilation" OFF)
+if(WIN32)
+    if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR NOT MINGW OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "Build native Kyoto with x86-64 LLVM-MinGW Clang")
+    endif()
+    get_filename_component(llvm_bin "${CMAKE_C_COMPILER}" DIRECTORY)
+    set(KYOTO_CLANG "${CMAKE_C_COMPILER}")
+    find_program(KYOTO_DLLTOOL NAMES llvm-dlltool HINTS "${llvm_bin}" REQUIRED)
+    target_link_options(kyoto PRIVATE -municode)
+    file(GLOB llvm_libraries "${llvm_bin}/libLLVM-*.dll" "${llvm_bin}/libclang-cpp.dll"
+        "${llvm_bin}/libc++.dll" "${llvm_bin}/libunwind.dll" "${llvm_bin}/libwinpthread-1.dll")
+    add_custom_command(TARGET kyoto POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${KYOTO_CLANG}" "$<TARGET_FILE_DIR:kyoto>/clang.exe"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${llvm_bin}/ld.lld.exe" "$<TARGET_FILE_DIR:kyoto>/lld.exe"
+        VERBATIM)
+    if(llvm_libraries)
+        add_custom_command(TARGET kyoto POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${llvm_libraries} "$<TARGET_FILE_DIR:kyoto>" VERBATIM)
+        install(FILES ${llvm_libraries} DESTINATION bin)
+    endif()
+    install(PROGRAMS "${KYOTO_CLANG}" DESTINATION bin RENAME clang.exe)
+    install(PROGRAMS "${llvm_bin}/ld.lld.exe" DESTINATION bin RENAME lld.exe)
+endif()
+if(KYOTO_WINDOWS_TARGET AND NOT WIN32)
+    find_program(KYOTO_CLANG NAMES clang clang-18 clang-15 REQUIRED)
+    find_program(KYOTO_MC NAMES llvm-mc llvm-mc-18 llvm-mc-15 REQUIRED)
+    find_program(KYOTO_LLD NAMES lld-link lld-link-18 lld-link-15 REQUIRED)
+    find_program(KYOTO_DLLTOOL NAMES llvm-dlltool llvm-dlltool-18 llvm-dlltool-15 REQUIRED)
+    target_compile_definitions(kyoto PRIVATE KYOTO_MC="${KYOTO_MC}" KYOTO_LLD="${KYOTO_LLD}")
+endif()
+if(KYOTO_WINDOWS_TARGET OR WIN32)
+    set(win_runtime "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/kyoto-windows.obj")
+    set(win_imports "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/kyoto-kernel32.lib")
+    add_custom_command(OUTPUT "${win_runtime}" "${win_imports}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+        COMMAND "${KYOTO_CLANG}" --target=x86_64-pc-windows-msvc -std=c99 -ffreestanding
+                -fno-stack-protector -mno-red-zone -c "${CMAKE_SOURCE_DIR}/src/runtime/gc.c" -o "${win_runtime}"
+        COMMAND "${KYOTO_DLLTOOL}" -m i386:x86-64 -d "${CMAKE_SOURCE_DIR}/src/runtime/kernel32.def" -l "${win_imports}"
+        DEPENDS src/runtime/gc.c src/runtime/kernel32.def VERBATIM)
+    add_custom_target(windows_runtime DEPENDS "${win_runtime}" "${win_imports}")
+    add_dependencies(kyoto windows_runtime)
+    install(FILES "${win_runtime}" "${win_imports}" DESTINATION bin)
+endif()
+
 target_include_directories(kyoto PRIVATE
         ${CMAKE_SOURCE_DIR}/include
 )
@@ -140,13 +199,34 @@ if(TARGET runtime)
     target_link_libraries(kyoto PRIVATE runtime global)
 endif()
 
-if(EXISTS "${CMAKE_SOURCE_DIR}/tests")
-    add_subdirectory(tests)
-endif()
-
 install(TARGETS kyoto
         RUNTIME DESTINATION bin
 )
+set(kyoto_default_stdlib "${CMAKE_SOURCE_DIR}/../std")
+if(NOT EXISTS "${kyoto_default_stdlib}/string.kyo" AND EXISTS "${CMAKE_SOURCE_DIR}/std/string.kyo")
+    set(kyoto_default_stdlib "${CMAKE_SOURCE_DIR}/std")
+endif()
+set(KYOTO_STDLIB_DIR "${kyoto_default_stdlib}" CACHE PATH "Kyoto standard library checkout to install")
+install(DIRECTORY "${KYOTO_STDLIB_DIR}/" DESTINATION std FILES_MATCHING PATTERN "*.kyo"
+        PATTERN ".git" EXCLUDE PATTERN ".idea" EXCLUDE)
+install(FILES editor/server.js DESTINATION editor)
+if(WIN32)
+    install(FILES README.md DESTINATION .)
+    install(FILES LICENSE DESTINATION licenses RENAME Kyoto.txt)
+    if(EXISTS "${KYOTO_STDLIB_DIR}/LICENSE")
+        install(FILES "${KYOTO_STDLIB_DIR}/LICENSE" DESTINATION licenses RENAME std.txt)
+    endif()
+    if(EXISTS "${llvm_bin}/../LICENSE.TXT")
+        install(FILES "${llvm_bin}/../LICENSE.TXT" DESTINATION licenses RENAME LLVM-MinGW.txt)
+    endif()
+    set(CPACK_GENERATOR ZIP)
+    set(CPACK_PACKAGE_FILE_NAME "kyoto-windows-x86_64")
+    include(CPack)
+endif()
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests")
+    add_subdirectory(tests)
+endif()
 
 option(BUILD_TESTS "Build tests" ON)
 option(BUILD_EXAMPLES "Build examples" OFF)

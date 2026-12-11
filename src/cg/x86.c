@@ -137,9 +137,25 @@ void cgpreamble(void)
 {
     freeall_registers();
     stack_depth = 0;
+    if (WindowsTarget)
+    {
+        // Keep a nonempty COFF section even when the root range itself is empty.
+        fputs("\t.section .kroots,\"dw\"\n\t.p2align 3\n\t.quad 0\n\t.globl __kyoto_global_roots_start\n__kyoto_global_roots_start:\n"
+              "\t.text\n\t.globl kyoto_start\n\t.seh_proc kyoto_start\nkyoto_start:\n"
+              "\tsubq $40, %rsp\n\t.seh_stackalloc 40\n\t.seh_endprologue\n"
+              "\tleaq 40(%rsp), %rdi\n\tcall gc_init\n\tcall __kyoto_init_globals\n\tcall main\n"
+              "\tmovl %eax, %ecx\n\tcallq *__imp_ExitProcess(%rip)\n\tint3\n\t.seh_endproc\n", Outfile);
+        return;
+    }
     fputs("\t.section .data.kyoto_roots,\"aw\"\n\t.globl __kyoto_global_roots_start\n__kyoto_global_roots_start:\n\t.text\n\t.globl _start\n_start:\n\tmovq %rsp, %rdi\n\tcall gc_init\n\tcall __kyoto_init_globals\n\tcall main\n\tmovq %rax, %rdi\n\tmovq $60, %rax\n\tsyscall\n", Outfile);
 }
-void cgpostamble(void) { fputs("\t.section .data.kyoto_roots,\"aw\"\n\t.globl __kyoto_global_roots_end\n__kyoto_global_roots_end:\n\t.section .note.GNU-stack,\"\",@progbits\n", Outfile); }
+void cgpostamble(void)
+{
+    fputs(WindowsTarget ? "\t.section .kroots,\"dw\"\n" : "\t.section .data.kyoto_roots,\"aw\"\n", Outfile);
+    fputs("\t.globl __kyoto_global_roots_end\n__kyoto_global_roots_end:\n", Outfile);
+    if (!WindowsTarget)
+        fputs("\t.section .note.GNU-stack,\"\",@progbits\n", Outfile);
+}
 void cgfuncpreamble(char *name, int locals)
 {
     stack_depth = 0;
@@ -147,7 +163,11 @@ void cgfuncpreamble(char *name, int locals)
     int frame = (locals + 15) & ~15;
     if (snprintf(current_section, sizeof(current_section), ".text.%s", name) >= (int)sizeof(current_section))
         fatalf("function name too long\n");
-    fprintf(Outfile, "\t.section %s,\"ax\",@progbits\n\t.globl %s\n\t.type %s, @function\n%s:\n\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n", current_section, name, name, name);
+    if (WindowsTarget)
+        fprintf(Outfile, "\t.section %s,\"xr\",discard,%s\n", current_section, name);
+    else
+        fprintf(Outfile, "\t.section %s,\"ax\",@progbits\n\t.type %s, @function\n", current_section, name);
+    fprintf(Outfile, "\t.globl %s\n%s:\n\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n", name, name);
     if (frame)
         fprintf(Outfile, "\tsubq $%d, %%rsp\n", frame);
     for (int i = 0; i < NSYMBOLS; i++)
@@ -187,11 +207,12 @@ int cgstoresymbol(int r, int id)
         fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", reg[r], s->posn);
     return r;
 }
-void cgglobsym(char *s) { fprintf(Outfile, "\t.comm %s,8,8\n", s); }
+void cgglobsym(char *s) { fprintf(Outfile, "\t.comm %s,8,%d\n", s, WindowsTarget ? 3 : 8); }
 void genglobsym(char *s)
 {
     cgglobsym(s);
-    fprintf(Outfile, "\t.section .data.kyoto_roots,\"aw\"\n\t.quad %s\n", s);
+    fputs(WindowsTarget ? "\t.section .kroots,\"dw\"\n" : "\t.section .data.kyoto_roots,\"aw\"\n", Outfile);
+    fprintf(Outfile, "\t.quad %s\n", s);
 }
 int cgaddress(int id)
 {
@@ -236,11 +257,19 @@ int cgscale(int r, int size)
 int cgstring(char *text, int length)
 {
     int r = alloc(), id = strings++;
-    fprintf(Outfile, "\t.section .rodata.str%d,\"a\",@progbits\n.Lstr%d:\n\t.quad .Lstr%d_data\n\t.quad %d\n.Lstr%d_data:\n", id, id, id, length, id);
+    if (WindowsTarget)
+        fputs("\t.pushsection .rdata,\"dr\"\n\t.p2align 3\n", Outfile);
+    else
+        fprintf(Outfile, "\t.section .rodata.str%d,\"a\",@progbits\n", id);
+    fprintf(Outfile, ".Lstr%d:\n\t.quad .Lstr%d_data\n\t.quad %d\n.Lstr%d_data:\n", id, id, length, id);
     for (int i = 0; i < length; i++)
         fprintf(Outfile, "\t.byte %u\n", (unsigned char)text[i]);
     fputs("\t.byte 0\n", Outfile);
-    fprintf(Outfile, "\t.section %s,\"ax\",@progbits\n\tleaq .Lstr%d(%%rip), %s\n", current_section, id, reg[r]);
+    if (WindowsTarget)
+        fputs("\t.popsection\n", Outfile);
+    else
+        fprintf(Outfile, "\t.section %s,\"ax\",@progbits\n", current_section);
+    fprintf(Outfile, "\tleaq .Lstr%d(%%rip), %s\n", id, reg[r]);
     return r;
 }
 int cgstackaddr(int offset)

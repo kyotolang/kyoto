@@ -1,0 +1,114 @@
+struct string {
+    private data: *u8;
+    private length: i64;
+}
+
+function size(text: string) -> i64 {
+    return text.length;
+}
+
+function byte_at(text: string, index: i64) -> i64 {
+    if (index < 0) {
+        return 0 - 1;
+    }
+    if (index >= text.length) {
+        return 0 - 1;
+    }
+    unsafe {
+        return text.data[index];
+    }
+}
+
+function equals(left: string, right: string) -> i64 {
+    if (left.length != right.length) {
+        return 0;
+    }
+    var index = 0;
+    unsafe {
+        while (index < left.length) {
+            if (left.data[index] != right.data[index]) {
+                return 0;
+            }
+            index = index + 1;
+        }
+    }
+    return 1;
+}
+
+unsafe function bytes(text: string) -> *u8 {
+    return text.data;
+}
+
+function from_i64(value: i64) -> string {
+    unsafe {
+    *u8 buffer = alloc(21);
+    i64 position = 21;
+    if (value == 0) {
+        position = position - 1;
+        buffer[position] = 48;
+    } else {
+        val negative = value < 0;
+        while (value != 0) {
+            val quotient = value / 10;
+            var digit = value - quotient * 10;
+            if (digit < 0) {
+                digit = 0 - digit;
+            }
+            position = position - 1;
+            buffer[position] = 48 + digit;
+            value = quotient;
+        }
+        if (negative) {
+            position = position - 1;
+            buffer[position] = 45;
+        }
+    }
+    return string { data: buffer + position, length: 21 - position };
+    }
+}
+
+function from_i32(value: i32) -> string {
+    return from_i64(value);
+}
+
+function from_u8(value: u8) -> string {
+    return from_i64(value);
+}
+
+function concat(left: string, right: string) -> string {
+    unsafe {
+    i64 length = left.length + right.length;
+    *u8 buffer = alloc(length + 1);
+    i64 i = 0;
+    while (i < left.length) {
+        buffer[i] = left.data[i];
+        i = i + 1;
+    }
+    i64 j = 0;
+    while (j < right.length) {
+        buffer[i + j] = right.data[j];
+        j = j + 1;
+    }
+    buffer[length] = 0;
+    return string { data: buffer, length: length };
+    }
+}
+
+unsafe function strlen(s: *u8) -> i64 {
+    i64 n = 0;
+    while (s[n] != 0) {
+        n = n + 1;
+    }
+    return n;
+}
+
+unsafe function strcmp(left: *u8, right: *u8) -> i64 {
+    i64 i = 0;
+    while (left[i] == right[i]) {
+        if (left[i] == 0) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return left[i] - right[i];
+}

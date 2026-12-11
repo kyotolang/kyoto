@@ -1,0 +1,26 @@
+import std::string as text;
+
+struct node<T> {
+    private next: *node<T>;
+    private prev: *node<T>;
+    private value: T;
+}
+
+function (item: *node<T>) next() -> *node<T> { return item.next; }
+function (item: *node<T>) last() -> *node<T> {
+    if (item.next == null) { return item; }
+    return item.next.last();
+}
+function (item: *node<Value>) get() -> Value { return item.value; }
+function (item: *node<Value>) set(value: Value) { item.value = value; }
+function (item: *node<T>) name() -> string { return text::concat("no", "de"); }
+
+function number(next: *node<i64>, value: i64) -> *node<i64> {
+    var item = node<i64>{ next: next, prev: null, value: value };
+    return &item;
+}
+
+function word(value: string) -> *node<string> {
+    var item = node<string>{ next: null, prev: null, value: value };
+    return &item;
+}

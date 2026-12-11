@@ -1,0 +1,52 @@
+struct buffer {
+    private data: *u8;
+    private length: i64;
+    private capacity: i64;
+}
+
+function new() -> *buffer {
+    unsafe {
+        return &buffer { data: alloc(16), length: 0, capacity: 16 };
+    }
+}
+
+function size(value: *buffer) -> i64 {
+    return value.length;
+}
+
+function append(value: *buffer, byte: u8) -> i64 {
+    if (value.length == value.capacity) {
+        unsafe {
+            val next_capacity = value.capacity * 2;
+            if (next_capacity <= value.capacity) {
+                val impossible = alloc(0 - 1);
+            }
+            val next = alloc(next_capacity);
+            var index = 0;
+            while (index < value.length) {
+                next[index] = value.data[index];
+                index = index + 1;
+            }
+            value.data = next;
+            value.capacity = next_capacity;
+        }
+    }
+    unsafe {
+        val data = value.data;
+        data[value.length] = byte;
+    }
+    value.length = value.length + 1;
+    return value.length;
+}
+
+function get(value: *buffer, index: i64) -> i64 {
+    if (index < 0) {
+        return 0 - 1;
+    }
+    if (index >= value.length) {
+        return 0 - 1;
+    }
+    unsafe {
+        return value.data[index];
+    }
+}

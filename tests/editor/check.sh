@@ -15,8 +15,9 @@ if "$compiler" check "$root/tests/type_return.kyo" >error.json; then
     echo 'invalid return passed check' >&2
     exit 1
 fi
-grep -F '"start":{"line":2,"column":12,"offset":36}' error.json >/dev/null
-grep -F '"end":{"line":2,"column":19,"offset":43}' error.json >/dev/null
+first_line_bytes=$(head -n 1 "$root/tests/type_return.kyo" | wc -c)
+grep -F '"start":{"line":2,"column":12,"offset":'"$((first_line_bytes + 11))"'}' error.json >/dev/null
+grep -F '"end":{"line":2,"column":19,"offset":'"$((first_line_bytes + 18))"'}' error.json >/dev/null
 grep -F '"message":"return expects i64, got string' error.json >/dev/null
 
 if "$compiler" check "$root/tests/editor/import_error.kyo" >import.json; then
@@ -90,12 +91,12 @@ test "$(wc -l <both.json)" -eq 2
 grep -F '"path":"'"$root"'/tests/editor/imported_error.kyo"' both.json >/dev/null
 grep -F '"path":"'"$root"'/tests/editor/import_and_error.kyo"' both.json >/dev/null
 
-"$compiler" symbols "$root/examples/import_demo.kyo" >symbols.json
-grep -F '"kind":"declaration","name":"kyoto__demo__math__double","label":"double"' symbols.json |
+"$compiler" symbols "$root/tests/editor/imports.kyo" >symbols.json
+grep -F '"kind":"declaration","name":"kyoto__tests__editor__imported_math__double","label":"double"' symbols.json |
     grep -F '"start":{"line":1,"column":10,"offset":9},"end":{"line":1,"column":16,"offset":15}' >/dev/null
-grep -F '"kind":"reference","name":"kyoto__demo__math__double"' symbols.json |
-    grep -F '"usage":{"path":"'"$root"'/examples/import_demo.kyo","start":{"line":6,"column":9' |
-    grep -F '"definition":{"path":"'"$root"'/demo/math.kyo","start":{"line":1,"column":10' >/dev/null
+grep -F '"kind":"reference","name":"kyoto__tests__editor__imported_math__double"' symbols.json |
+    grep -F '"usage":{"path":"'"$root"'/tests/editor/imports.kyo","start":{"line":6,"column":9' |
+    grep -F '"definition":{"path":"'"$root"'/tests/editor/imported_math.kyo","start":{"line":1,"column":10' >/dev/null
 grep -F '"kind":"declaration","name":"data","label":"data","symbol":"field","type":"*u8","private":true' symbols.json >/dev/null
 
 if "$compiler" symbols "$root/tests/editor/multiple_errors.kyo" >recovered_symbols.json; then

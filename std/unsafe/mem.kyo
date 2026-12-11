@@ -1,0 +1,17 @@
+unsafe function memcpy(dst: *u8, src: *u8, len: i64) -> *u8 {
+    i64 i = 0;
+    while (i < len) {
+        dst[i] = src[i];
+        i = i + 1;
+    }
+    return dst;
+}
+
+unsafe function memset(dst: *u8, value: u8, len: i64) -> *u8 {
+    i64 i = 0;
+    while (i < len) {
+        dst[i] = value;
+        i = i + 1;
+    }
+    return dst;
+}

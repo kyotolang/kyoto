@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include <internal/global/global.h>
+#include <internal/parser/module.h>
 #include <internal/util/util.h>
 
 struct field
@@ -25,6 +26,7 @@ struct layout
 };
 static struct layout layouts[NSYMBOLS];
 static int active_generic_struct = -1;
+static const generic_method_scope *active_generic_method;
 static struct { char *names[32]; int count; } enum_variants[NSYMBOLS];
 static struct { char *names[32]; int types[32]; int count; } union_variants[NSYMBOLS];
 static struct { char *names[16]; int params[16][5], counts[16], results[16], count; } interface_methods[NSYMBOLS];
@@ -32,6 +34,12 @@ static source_symbol *declarations;
 static source_reference *references;
 static source_import *imports;
 static size_t declaration_count, reference_count, import_count;
+
+static struct layout *struct_layout(int id)
+{
+    int origin = layouts[id].generic_origin;
+    return &layouts[origin ? origin - 1 : id];
+}
 
 source_model_mark source_model_save(void)
 {
@@ -141,8 +149,8 @@ void reference_symbol(int id, source_span span)
 
 void reference_field(int id, int field, source_span span)
 {
-    struct field *item = &layouts[id].fields[field];
-    append_reference(item->name, item->type, S_FIELD,
+    struct field *item = &struct_layout(id)->fields[field];
+    append_reference(item->name, struct_field_type(id, field), S_FIELD,
                      (source_location){SourcePath, span}, item->location);
 }
 
@@ -234,6 +242,10 @@ void add_generic_parameter(int id, const char *name)
 }
 int resolve_generic_parameter(const char *name)
 {
+    if (active_generic_method)
+        for (int i = 0; i < active_generic_method->count; i++)
+            if (!strcmp(active_generic_method->names[i], name))
+                return active_generic_method->types[i];
     if (active_generic_struct < 0)
         return -1;
     struct layout *layout = &layouts[active_generic_struct];
@@ -243,6 +255,48 @@ int resolve_generic_parameter(const char *name)
     return -1;
 }
 int generic_parameter_count(int id) { return layouts[id].generic_count; }
+
+const generic_method_scope *set_generic_method_scope(const generic_method_scope *scope)
+{
+    const generic_method_scope *previous = active_generic_method;
+    active_generic_method = scope;
+    return previous;
+}
+
+int generic_struct_arguments(int id, int *args)
+{
+    int origin = layouts[id].generic_origin;
+    if (!origin)
+        return 0;
+    int count = layouts[origin - 1].generic_count;
+    memcpy(args, layouts[id].generic_args, count * sizeof(*args));
+    return count;
+}
+
+int has_type_parameter(int type)
+{
+    if (is_type_parameter(type))
+        return 1;
+    if (is_pointer(type))
+        return has_type_parameter(value_at(type));
+    if (is_array(type))
+        return has_type_parameter(array_element(type));
+    if (is_function_type(type))
+    {
+        for (int i = 0; i < function_param_count(type); i++)
+            if (has_type_parameter(function_param_type(type, i)))
+                return 1;
+        return has_type_parameter(function_result_type(type));
+    }
+    if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE)
+    {
+        int args[4], count = generic_struct_arguments(type - TYPE_STRUCT_BASE, args);
+        for (int i = 0; i < count; i++)
+            if (has_type_parameter(args[i]))
+                return 1;
+    }
+    return 0;
+}
 
 static int substitute_type(int type, const int *args, int count)
 {
@@ -255,6 +309,27 @@ static int substitute_type(int type, const int *args, int count)
     }
     if (is_array(type))
         return array_of(substitute_type(array_element(type), args, count));
+    if (is_pointer(type))
+        return pointer_to(substitute_type(value_at(type), args, count));
+    if (is_function_type(type))
+    {
+        int params[6], param_count = function_param_count(type);
+        for (int i = 0; i < param_count; i++)
+            params[i] = substitute_type(function_param_type(type, i), args, count);
+        return function_type(params, param_count, substitute_type(function_result_type(type), args, count),
+                             function_is_unsafe(type));
+    }
+    if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE)
+    {
+        int id = type - TYPE_STRUCT_BASE, origin = layouts[id].generic_origin;
+        if (origin)
+        {
+            int nested[4], nested_count = generic_struct_arguments(id, nested);
+            for (int i = 0; i < nested_count; i++)
+                nested[i] = substitute_type(nested[i], args, count);
+            return TYPE_STRUCT_BASE + instantiate_struct(origin - 1, nested, nested_count);
+        }
+    }
     return type;
 }
 
@@ -278,16 +353,9 @@ int instantiate_struct(int id, const int *args, int count)
         length += added;
     }
     int instance = add_struct(name, layouts[id].owner);
-    struct layout *target = &layouts[instance], *source = &layouts[id];
+    struct layout *target = &layouts[instance];
     target->generic_origin = id + 1;
     memcpy(target->generic_args, args, count * sizeof(int));
-    target->count = source->count;
-    for (int i = 0; i < source->count; i++)
-    {
-        target->fields[i] = source->fields[i];
-        target->fields[i].name = strdup(source->fields[i].name);
-        target->fields[i].type = substitute_type(source->fields[i].type, args, count);
-    }
     Gsym[instance].source_path = Gsym[id].source_path;
     Gsym[instance].declaration = Gsym[id].declaration;
     return instance;
@@ -391,7 +459,7 @@ int struct_implements(int id, int struct_id)
             return 0;
     return 1;
 }
-int find_method(int struct_id, const char *name, int pointer)
+int find_declared_method(int struct_id, const char *name, int pointer)
 {
     for (int i = 0; i < Globs; i++)
         if (Gsym[i].stype == S_FUNC && Gsym[i].method_owner == struct_id + 1 &&
@@ -399,6 +467,21 @@ int find_method(int struct_id, const char *name, int pointer)
             Gsym[i].method_name && !strcmp(Gsym[i].method_name, name))
             return i;
     return -1;
+}
+int find_method(int struct_id, const char *name, int pointer)
+{
+    int method = find_declared_method(struct_id, name, pointer);
+    int origin = layouts[struct_id].generic_origin;
+    if (method >= 0 || !origin)
+        return method;
+    method = find_declared_method(origin - 1, name, pointer);
+    if (method < 0)
+        return -1;
+    int args[4], count = generic_struct_arguments(struct_id, args);
+    for (int i = 0; i < count; i++)
+        if (args[i] != TYPE_PARAM_BASE + i)
+            return specialize_generic_method(method, struct_id);
+    return method;
 }
 int has_method_receiver(int struct_id, int pointer)
 {
@@ -426,20 +509,27 @@ void add_field(int id, char *name, int type, int is_private, source_span span)
 }
 int field_visible(int id, int field, const char *module)
 {
-    return !layouts[id].fields[field].is_private || !strcmp(layouts[id].owner, module);
+    struct layout *layout = struct_layout(id);
+    return !layout->fields[field].is_private || !strcmp(layout->owner, module);
 }
 int find_field(int id, char *name)
 {
-    for (int i = 0; i < layouts[id].count; i++)
-        if (!strcmp(layouts[id].fields[i].name, name))
+    for (int i = 0; i < struct_field_count(id); i++)
+        if (!strcmp(struct_field_name(id, i), name))
             return i;
     return -1;
 }
-int struct_field_count(int id) { return layouts[id].count; }
-int struct_field_type(int id, int field) { return layouts[id].fields[field].type; }
-int struct_field_offset(int id, int field) { return layouts[id].fields[field].offset; }
-const char *struct_field_name(int id, int field) { return layouts[id].fields[field].name; }
-int struct_size(int id) { return layouts[id].count * 8; }
+int struct_field_count(int id) { return struct_layout(id)->count; }
+int struct_field_type(int id, int field)
+{
+    // Specialize fields on access so a pointer back to this instance can reuse its type.
+    int type = struct_layout(id)->fields[field].type;
+    int args[4], count = generic_struct_arguments(id, args);
+    return count ? substitute_type(type, args, count) : type;
+}
+int struct_field_offset(int id, int field) { return struct_layout(id)->fields[field].offset; }
+const char *struct_field_name(int id, int field) { return struct_layout(id)->fields[field].name; }
+int struct_size(int id) { return struct_field_count(id) * 8; }
 
 int findglob(char *s)
 {
@@ -473,8 +563,9 @@ int newglob(void)
 {
     int p;
 
-    if ((p = Globs++) >= Locls)
-        fatalf("too many global symbols (globals=%d)\n", Globs - 1);
+    if (Globs >= Locls || Globs >= GlobalSymbolLimit)
+        fatalf("too many global symbols (globals=%d)\n", Globs);
+    p = Globs++;
     memset(&Gsym[p], 0, sizeof(Gsym[p]));
     return p;
 }

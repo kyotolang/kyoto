@@ -302,6 +302,8 @@ ast_node *interface_call(ast_node *receiver, const char *name, source_span span)
 
 ast_node *syscall_call(void)
 {
+    if (WindowsTarget)
+        fatalf("Linux syscall is unavailable on the Windows target on line %d\n", Line);
     if (!UnsafeDepth)
         fatalf("syscall requires unsafe on line %d\n", Line);
     source_span call_span = Token.span;
@@ -408,6 +410,20 @@ ast_node *primary(void)
         source_span name_span = Token.span;
         scan(&Token);
         int local_enum = resolve_name(name);
+        int runtime_io = local_enum < 0 && !strcmp(ModulePrefix, "std__io") &&
+                         (!strcmp(name, "__runtime_write") || !strcmp(name, "__runtime_exit"));
+        if (runtime_io)
+        {
+            if (!UnsafeDepth)
+                fatalf("runtime I/O requires unsafe\n");
+            int write_call = !strcmp(name, "__runtime_write");
+            match(T_LPAREN, "(");
+            ast_node *args = args_until(T_RPAREN);
+            if (argument_count(args) != (write_call ? 3 : 1))
+                fatalf("invalid runtime I/O argument count\n");
+            match(T_RPAREN, ")");
+            return make_typed_node(A_SYSCALL, args, NULL, NULL, write_call ? 1 : 2, TYPE_I64);
+        }
         if (Token.token == T_SCOPE && local_enum >= 0 &&
             (Gsym[local_enum].stype == S_ENUM || Gsym[local_enum].stype == S_UNION))
         {

@@ -86,6 +86,7 @@ void rollback_locals(int count, int offset);
 int next_label(void);
 
 int add_struct(char *name, const char *owner);
+int find_declared_method(int struct_id, const char *name, int pointer);
 int find_method(int struct_id, const char *name, int pointer);
 int has_method_receiver(int struct_id, int pointer);
 const char *struct_module(int id);
@@ -103,6 +104,17 @@ void add_generic_parameter(int id, const char *name);
 int resolve_generic_parameter(const char *name);
 int generic_parameter_count(int id);
 int instantiate_struct(int id, const int *args, int count);
+int generic_struct_arguments(int id, int *args);
+int has_type_parameter(int type);
+
+typedef struct generic_method_scope
+{
+    int count;
+    char names[4][TEXTLEN + 1];
+    int types[4];
+} generic_method_scope;
+
+const generic_method_scope *set_generic_method_scope(const generic_method_scope *scope);
 int add_enum(char *name);
 void add_enum_variant(int id, const char *name);
 int enum_variant_value(int id, const char *name);
