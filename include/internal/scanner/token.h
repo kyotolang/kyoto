@@ -95,7 +95,6 @@ typedef enum token_kind
     T_TRUE,
     T_FALSE,
     T_NULL,
-    T_ARRAY,
     T_ENUM,
     T_UNION,
     T_INTERFACE,
@@ -117,7 +116,6 @@ typedef enum
 
 #define TYPE_STRUCT_BASE 10000
 #define TYPE_STRUCT_POINTER_BASE 20000
-#define TYPE_ARRAY_BASE 5000
 #define TYPE_PARAM_BASE 4000
 #define TYPE_ENUM_BASE 7000
 #define TYPE_UNION_BASE 8500
@@ -128,11 +126,9 @@ int pointer_to(int type);
 int value_at(int type);
 int is_pointer(int type);
 int type_size(int type);
+int storage_size(int type);
 const char *type_name(int type);
 int type_compatible(int expected, int actual);
-int array_of(int element);
-int array_element(int type);
-int is_array(int type);
 int is_enum(int type);
 int is_union(int type);
 int is_interface(int type);

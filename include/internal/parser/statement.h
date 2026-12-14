@@ -16,7 +16,7 @@ ast_node *return_statement(void);
 ast_node *if_statement(void);
 ast_node *while_statement(void);
 ast_node *for_statement(void);
-ast_node *function_declaration(int specialization);
+ast_node *function_declaration(int receiver, const int *type_args, const char *instance_name);
 ast_node *expression_statement(void);
 void struct_declaration(void);
 void enum_declaration(void);

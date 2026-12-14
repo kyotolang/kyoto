@@ -21,7 +21,6 @@ ast_node *single_statement(void)
     case T_I64:
     case T_U8:
     case T_BOOL:
-    case T_ARRAY:
         return var_declaration();
     case T_STAR:
     {
@@ -32,7 +31,9 @@ ast_node *single_statement(void)
         token current = Token;
         char saved_text[TEXTLEN + 1];
         strcpy(saved_text, Text);
-        scan(&Token);
+        do {
+            scan(&Token);
+        } while (Token.token == T_STAR);
         int variable = Token.token == T_IDENT ? resolve_name(Text) : -1;
         if (fsetpos(Infile, &position))
             fatalf("cannot restore source position\n");

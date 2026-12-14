@@ -74,12 +74,6 @@ static void out_of_memory(void)
     runtime_error(message, sizeof(message) - 1);
 }
 
-static void invalid_array(void)
-{
-    static const char message[] = "Kyoto: invalid array size or index\n";
-    runtime_error(message, sizeof(message) - 1);
-}
-
 static void invalid_union(void)
 {
     static const char message[] = "Kyoto: wrong union variant\n";
@@ -191,20 +185,11 @@ KYOTO_ABI void *gc_clone(const void *source, size_t size)
     return copy;
 }
 
-KYOTO_ABI void *gc_array_new(int64_t length)
+KYOTO_ABI void *gc_alloc_items(int64_t count, size_t item_size)
 {
-    if (length < 0 || (uint64_t)length > (SIZE_MAX - sizeof(uint64_t)) / sizeof(uint64_t))
-        invalid_array();
-    uint64_t *array = gc_alloc(sizeof(uint64_t) * ((size_t)length + 1));
-    array[0] = (uint64_t)length;
-    return array;
-}
-
-KYOTO_ABI void *gc_array_at(void *array, int64_t index)
-{
-    if (!array || index < 0 || (uint64_t)index >= ((uint64_t *)array)[0])
-        invalid_array();
-    return (uint64_t *)array + index + 1;
+    if (count < 0 || (uint64_t)count > SIZE_MAX / item_size)
+        out_of_memory();
+    return gc_alloc((size_t)count * item_size);
 }
 
 KYOTO_ABI void *gc_union_new(int64_t tag, uintptr_t payload)

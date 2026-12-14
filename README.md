@@ -83,7 +83,7 @@ Integer literals are decimal digits with no type suffix. A leading `-` is a unar
 
 Strings use double quotes. Escapes are `\n`, `\t`, `\r`, `\0`, `\"`, and `\\`. An embedded zero is data, not a terminator. The current scanner permits a literal newline in a string. Literal length is limited to 512 bytes. The compiler treats strings as bytes and does not validate UTF-8.
 
-Reserved words are `array`, `as`, `bool`, `break`, `continue`, `else`, `enum`, `false`, `for`, `function`, `i32`, `i64`, `if`, `import`, `in`, `interface`, `null`, `private`, `return`, `step`, `struct`, `syscall`, `true`, `u8`, `union`, `unsafe`, `val`, `var`, `void`, and `while`. `print` is an ordinary identifier. Import `std::io` to use `io::print`.
+Reserved words are `as`, `bool`, `break`, `continue`, `else`, `enum`, `false`, `for`, `function`, `i32`, `i64`, `if`, `import`, `in`, `interface`, `null`, `private`, `return`, `step`, `struct`, `syscall`, `true`, `u8`, `union`, `unsafe`, `val`, `var`, `void`, and `while`. `print` is an ordinary identifier. Import `std::io` to use `io::print`.
 
 The language uses these operators and delimiters. `+` `-` `*` `/` `%` `=` `==` `!=` `<` `<=` `>` `>=` `!` `&&` `||` `&` `->` `..` `::` `.` `;` `,` `:` `(` `)` `{` `}` `[` `]`. Semicolons end declarations and simple statements.
 
@@ -97,7 +97,7 @@ struct pair { left: i64; right: i64; }
 
 Each field has `name: type;`. Prefix `private` restricts field access to the module declaring that struct. Struct names and functions become usable after their declarations; forward declarations are not supported.
 
-Pointer types are written `*T` or `T*`. `*struct_type` is managed and pointers to primitive values are raw. Nested pointers to structs are rejected. Use an explicit type when initializing a binding with `null`, as in `val missing: *pair = null;`. `null` is accepted for pointers, arrays, function values, and interfaces. Equality with `null` currently works for pointers, arrays, and function values.
+Pointer types are written `*T` or `T*`. The pointee may be a type parameter, a struct, an enum, a union, an interface, a function type, a primitive or another pointer. Pointers directly to structs are managed. Other pointers require `unsafe` for dereferencing. Use an explicit type when initializing a binding with `null`, as in `val missing: *pair = null;`. `null` is accepted for pointers, function values, and interfaces. Pointers and function values can be compared with `null`.
 
 A struct literal supplies every field in declaration order:
 
@@ -109,7 +109,7 @@ The compiler checks initializer, assignment, argument, and return types. Integer
 
 - Generic structs take up to four type parameters. Declare one with `struct box<T> { value: T; }` and construct an instance with `box<i64>{ value: 9 }`.
 - Generic structs can point to their own specialization, as in `struct node<T> { next: *node<T>; value: T; }`. A receiver like `function (item: *node<T>) next() -> *node<T> { return item.next; }` declares `T` for that method's signature and body. Receiver parameters correspond to the struct parameters by position and may have different names.
-- `array<T>(length)` constructs a managed array of fixed length. Construction, indexing and `.length` require `unsafe`. The runtime checks length and index bounds. Nested array element types are rejected.
+- Import `std::containers::dynarray` for a growable array of any element type. [Standard library API](std/README.md#dynamic-arrays)
 - `enum state { idle, busy }` defines named variants. Use `state::busy` or `alias::state::busy` for an imported enum. Values of the same enum support `==` and `!=`.
 - `union outcome { ok: i64; error: string; empty; }` defines tagged variants. Construct them with `outcome::ok(42)` or `outcome::empty()`. Use `.is_ok` to test the variant, `.tag` for the zero-based tag, and `.ok` for the payload. Reading a payload from the wrong variant terminates the program.
 
@@ -124,7 +124,7 @@ var small: u8 = 7;
 i64 legacy = 2;
 ```
 
-`var` and `val` require an initializer. Their type is inferred unless given after `:`. Type-first declarations of arrays or managed struct pointers also require an initializer. `val` prohibits rebinding the name and allows mutation through a pointer. `var` and type-first bindings are mutable. Repeating a name in the same scope is an error. Function parameters are local bindings. Globals are initialized before `main`, with imported modules processed before the importing file.
+`var` and `val` require an initializer. Their type is inferred unless given after `:`. Type-first declarations of managed struct pointers also require an initializer. `val` prohibits rebinding the name and allows mutation through a pointer. `var` and type-first bindings are mutable. Repeating a name in the same scope is an error. Function parameters are local bindings. Globals are initialized before `main`, with imported modules processed before the importing file.
 
 ## 5. Functions and methods
 
@@ -137,6 +137,13 @@ unsafe function raw_read(p: *u8) -> u8 { return p[0]; }
 ```
 
 The result arrow may be omitted for `void`. A non-void `return` needs a value. `void` functions allow `return;` or reaching the closing brace. Calls take at most six parameters including any receiver. Functions are resolved by name within the current module, or through an import alias with `::`. A function name can also be used as a value, for example `val callback: function(i64, i64) -> i64 = add;`. Call it with `callback(20, 22)`. An `unsafe function(i64) -> i64` value requires an unsafe context at the call site.
+
+Free functions can declare up to four type parameters. Supply the type arguments explicitly at each call.
+
+```kyoto
+function identity<T>(value: T) -> T { return value; }
+val answer = identity<i64>(42);
+```
 
 Methods have a named receiver before the method name:
 
@@ -164,7 +171,7 @@ Conditions are expressions; zero is false and nonzero is true. `else` requires a
 
 ## 7. Expressions
 
-Primary forms include integer, string, boolean, `null` and struct literals, names, enum variants, union constructors, parenthesized expressions, `array<T>(length)`, `alloc(expr)` and `syscall(...)`. Postfix forms include calls, field and method access, and indexing. Prefix forms are `-expr`, `!expr`, `&expr`, and `*expr`.
+Primary forms include integer, string, boolean, `null` and struct literals, names, enum variants, union constructors, parenthesized expressions, `alloc(expr)`, `alloc<T>(count)` and `syscall(...)`. Postfix forms include calls, field and method access, and pointer indexing. Prefix forms are `-expr`, `!expr`, `&expr`, and `*expr`.
 
 Binary precedence, from lowest to highest:
 
@@ -181,7 +188,7 @@ Operators at the same precedence associate left to right. `&&` and `||` short ci
 
 A struct value `T` has value semantics: assignment, argument passing, return, and storage in another struct copy its fields recursively. `&value` creates a managed `*T` referring to the original value. `*managed_pointer` reads a copy; writing through it updates the original. Reassigning a `T` updates its existing box, so pointers previously taken to it continue to see the new value. A pointer to a struct field likewise continues to refer to that field after the parent value is reassigned. The runtime uses a conservative mark-and-sweep collector that keeps objects at stable addresses. It scans the stack and global roots. Reachability may retain an object longer than necessary; programs do not explicitly free managed values.
 
-`alloc(size)` returns a raw byte pointer to GC-managed storage. It requires an `unsafe` block or `unsafe function`, as do raw address-taking, dereferencing, indexing, pointer arithmetic, and `syscall`. Calls to an unsafe function also require an unsafe context. A managed struct's `&` and `*` operations are safe. The program is responsible for valid raw addresses and indexes.
+`alloc(size)` returns a `*u8` to GC-managed byte storage. `alloc<T>(count)` reserves zero-initialized storage for `count` values of type `T` and returns a `*T`. Both forms require an `unsafe` context and terminate the program on an invalid size or allocation failure. Raw address-taking, dereferencing, pointer indexing, pointer arithmetic, and `syscall` also require an unsafe context. A managed struct's `&` and `*` operations are safe. The caller must keep pointer indexes within the allocation.
 
 ## 9. Standard interface and target
 

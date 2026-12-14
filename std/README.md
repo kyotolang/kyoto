@@ -30,6 +30,20 @@ The unsafe functions are `bytes`, which exposes the underlying pointer, and `str
 
 Import `std::buffer` to build up bytes one at a time. `new()` creates a buffer. `append(buffer, byte)` adds one byte and returns the new length. Use `size(buffer)` for the current length and `get(buffer, index)` to read a byte. `get` returns `-1` outside the buffer.
 
+## Dynamic arrays
+
+Import `std::containers::dynarray` and call `dynarray::new<T>()` with the element type. `append(value)` adds a value and returns the new length. `length()` gives the number of stored values. `get(index)` reads a value and `set(index, value)` replaces it. Indices start at zero. An out-of-bounds index terminates the program with status 1.
+
+```kyoto
+import std::containers::dynarray;
+
+function main() -> i64 {
+    val values = dynarray::new<i64>();
+    values.append(42);
+    return values.get(0);
+}
+```
+
 ## Output and exit
 
 Import `std::io` for `print(text)`, `println(text)`, and `exit(status)`. `print` writes the string's bytes to standard output, and `println` adds a newline. The raw `write(fd, bytes, length)` function requires an `unsafe` context. On Windows builds with the native runtime, use stream `1` for standard output and `2` for standard error.

@@ -54,5 +54,16 @@ int main(void)
     expect(t, T_EOF, 3, 14, 3, 14);
     assert(t.span.end.offset == strlen(source));
     fclose(Infile);
+
+    const char *bom_source = "\xef\xbb\xbfval x";
+    Infile = tmpfile();
+    assert(Infile);
+    assert(fwrite(bom_source, 1, strlen(bom_source), Infile) == strlen(bom_source));
+    rewind(Infile);
+    scanner_reset();
+    scan(&t);
+    expect(t, T_VAL, 1, 4, 1, 7);
+    assert(t.span.start.offset == 3 && t.span.end.offset == 6);
+    fclose(Infile);
     return 0;
 }

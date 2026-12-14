@@ -53,8 +53,6 @@ ast_node *var_declaration(void)
         fatalf("cannot infer a value type for '%s' on line %d\n", name, Line);
     if (type >= TYPE_STRUCT_POINTER_BASE && !value)
         fatalf("managed pointer '%s' needs an initializer on line %d\n", name, Line);
-    if (is_array(type) && !value)
-        fatalf("array '%s' needs an initializer on line %d\n", name, Line);
     if (value && !type_compatible(type, value->type))
     {
         diagnostic_at(value->span);

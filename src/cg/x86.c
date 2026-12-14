@@ -305,50 +305,20 @@ void cginitfield(int value, int offset, int type)
         fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", reg[value], offset);
     release(value);
 }
-int cgalloc(int size_reg)
+int cgalloc(int count_reg, int element_size)
 {
     fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
-    fprintf(Outfile, "\tmovq %s, %%rdi\n", reg[size_reg]);
+    fprintf(Outfile, "\tmovq %s, %%rdi\n", reg[count_reg]);
+    if (element_size != 1)
+        fprintf(Outfile, "\tmovq $%d, %%rsi\n", element_size);
     if (stack_depth & 1)
         fputs("\tsubq $8, %rsp\n", Outfile);
-    fputs("\tcall gc_alloc\n", Outfile);
+    fputs(element_size == 1 ? "\tcall gc_alloc\n" : "\tcall gc_alloc_items\n", Outfile);
     if (stack_depth & 1)
         fputs("\taddq $8, %rsp\n", Outfile);
     fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
-    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[size_reg]);
-    return size_reg;
-}
-int cgarraynew(int length_reg)
-{
-    fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
-    fprintf(Outfile, "\tmovq %s, %%rdi\n", reg[length_reg]);
-    if (stack_depth & 1)
-        fputs("\tsubq $8, %rsp\n", Outfile);
-    fputs("\tcall gc_array_new\n", Outfile);
-    if (stack_depth & 1)
-        fputs("\taddq $8, %rsp\n", Outfile);
-    fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
-    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[length_reg]);
-    return length_reg;
-}
-int cgarrayaddress(int array_reg, int index_reg)
-{
-    fputs("\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n", Outfile);
-    fprintf(Outfile, "\tmovq %s, %%rdi\n\tmovq %s, %%rsi\n", reg[array_reg], reg[index_reg]);
-    if (stack_depth & 1)
-        fputs("\tsubq $8, %rsp\n", Outfile);
-    fputs("\tcall gc_array_at\n", Outfile);
-    if (stack_depth & 1)
-        fputs("\taddq $8, %rsp\n", Outfile);
-    fputs("\tpopq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n", Outfile);
-    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[array_reg]);
-    release(index_reg);
-    return array_reg;
-}
-int cgarraylen(int array_reg)
-{
-    fprintf(Outfile, "\tmovq (%s), %s\n", reg[array_reg], reg[array_reg]);
-    return array_reg;
+    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[count_reg]);
+    return count_reg;
 }
 int cgunionnew(int payload_reg, int tag)
 {
@@ -390,7 +360,7 @@ int cgunionget(int union_reg, int tag)
 int cgnewstruct(int size, int slot)
 {
     int r = cgloadint(size);
-    cgalloc(r);
+    cgalloc(r, 1);
     fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", reg[r], slot);
     release(r);
     return NOREG;

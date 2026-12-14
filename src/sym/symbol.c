@@ -279,8 +279,6 @@ int has_type_parameter(int type)
         return 1;
     if (is_pointer(type))
         return has_type_parameter(value_at(type));
-    if (is_array(type))
-        return has_type_parameter(array_element(type));
     if (is_function_type(type))
     {
         for (int i = 0; i < function_param_count(type); i++)
@@ -298,7 +296,7 @@ int has_type_parameter(int type)
     return 0;
 }
 
-static int substitute_type(int type, const int *args, int count)
+int substitute_type(int type, const int *args, int count)
 {
     if (is_type_parameter(type))
     {
@@ -307,8 +305,6 @@ static int substitute_type(int type, const int *args, int count)
             fatalf("missing generic type argument\n");
         return args[index];
     }
-    if (is_array(type))
-        return array_of(substitute_type(array_element(type), args, count));
     if (is_pointer(type))
         return pointer_to(substitute_type(value_at(type), args, count));
     if (is_function_type(type))

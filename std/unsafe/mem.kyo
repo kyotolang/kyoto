@@ -4,6 +4,7 @@ unsafe function memcpy(dst: *u8, src: *u8, len: i64) -> *u8 {
         dst[i] = src[i];
         i = i + 1;
     }
+
     return dst;
 }
 

@@ -1,0 +1,67 @@
+import std::io;
+import std::string;
+
+struct dynarray<T> {
+    private values: *T;
+    private size: i64;
+    private capacity: i64;
+}
+
+function new<T>() -> *dynarray<T> {
+    unsafe {
+        return &dynarray<T>{ values: alloc<T>(1), size: 0, capacity: 1 };
+    }
+}
+
+function (items: *dynarray<T>) length() -> i64 {
+    return items.size;
+}
+
+function (items: *dynarray<T>) append(value: T) -> i64 {
+    unsafe {
+        var data = items.values;
+        if (items.size == items.capacity) {
+            val next_capacity = items.capacity * 2;
+            if (next_capacity <= items.capacity) {
+                io::exit(1);
+            }
+            val next = alloc<T>(next_capacity);
+            var index = 0;
+            while (index < items.size) {
+                next[index] = data[index];
+                index = index + 1;
+            }
+            items.values = next;
+            items.capacity = next_capacity;
+            data = next;
+        }
+        data[items.size] = value;
+    }
+    items.size = items.size + 1;
+    return items.size;
+}
+
+private function (items: *dynarray<T>) check_index(index: i64) {
+    if (index < 0 || index >= items.size) {
+        val message = "dynarray index out of bounds\n";
+        unsafe {
+            io::write(2, string::bytes(message), string::size(message));
+        }
+        io::exit(1);
+    }
+}
+
+function (items: *dynarray<T>) get(index: i64) -> T {
+    items.check_index(index);
+    unsafe {
+        return items.values[index];
+    }
+}
+
+function (items: *dynarray<T>) set(index: i64, value: T) {
+    items.check_index(index);
+    unsafe {
+        val data = items.values;
+        data[index] = value;
+    }
+}

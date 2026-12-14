@@ -71,7 +71,7 @@ static int gen_interfacebox(ast_node *n)
     if (actual < TYPE_STRUCT_POINTER_BASE)
         receiver = copy_value(receiver, actual);
     cgspill(receiver);
-    int box = cgalloc(cgloadint(8 * (interface_method_count(id) + 1)));
+    int box = cgalloc(cgloadint(8 * (interface_method_count(id) + 1)), 1);
     int value = cgunspill();
     cgdiscard(cgfieldstore(value, cgdup(box), 0, TYPE_I64));
     for (int i = 0; i < interface_method_count(id); i++)
@@ -181,12 +181,6 @@ int genAST(ast_node *n, int reg, int parent)
             a = genAST(n->left->left, NOREG, n->op);
             return cgstorderef(b, a, n->left->type);
         }
-        if (n->left->op == A_ARRAYINDEX)
-        {
-            a = genAST(n->left->left, NOREG, n->op);
-            int index = genAST(n->left->right, NOREG, n->op);
-            return cgfieldstore(b, cgarrayaddress(a, index), 0, n->left->type);
-        }
         fatalf("bad assignment target\n");
     case A_IF:
         return gen_if_ast(n);
@@ -231,15 +225,7 @@ int genAST(ast_node *n, int reg, int parent)
         return cgloadslot(n->v.intvalue);
     case A_ALLOC:
         a = genAST(n->left, NOREG, n->op);
-        return cgalloc(a);
-    case A_ARRAYNEW:
-        return cgarraynew(genAST(n->left, NOREG, n->op));
-    case A_ARRAYLEN:
-        return cgarraylen(genAST(n->left, NOREG, n->op));
-    case A_ARRAYINDEX:
-        a = genAST(n->left, NOREG, n->op);
-        b = genAST(n->right, NOREG, n->op);
-        return cgderef(cgarrayaddress(a, b), n->type);
+        return cgalloc(a, n->v.intvalue);
     case A_UNIONNEW:
         a = n->left ? copy_value(genAST(n->left, NOREG, n->op), n->left->type) : cgloadint(0);
         return cgunionnew(a, n->v.intvalue);
@@ -260,7 +246,7 @@ int genAST(ast_node *n, int reg, int parent)
         return cgaddress(n->left->v.id);
     case A_DEREF:
         a = genAST(n->left, NOREG, n->op);
-        return n->type >= TYPE_STRUCT_BASE ? a : cgderef(a, n->type);
+        return n->type >= TYPE_STRUCT_BASE && n->type < TYPE_STRUCT_POINTER_BASE ? a : cgderef(a, n->type);
     case A_SCALE:
         a = genAST(n->left, NOREG, n->op);
         return cgscale(a, n->v.intvalue);

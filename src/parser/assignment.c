@@ -53,7 +53,7 @@ ast_node *assignment_statement(void)
         fatalf("undeclared variable %s\n", name);
     }
     reference_symbol(id, name_span);
-    if (Token.token == T_LPAREN)
+    if (Token.token == T_LPAREN || (Token.token == T_LT && Gsym[id].type_params))
     {
         ast_node *n;
         if (Gsym[id].stype == S_FUNC)
@@ -71,8 +71,8 @@ ast_node *assignment_statement(void)
             fatalf("pointer indexing requires unsafe on line %d\n", Line);
         if (Gsym[id].stype != S_VAR)
             fatalf("%s is not a variable\n", Gsym[id].name);
-        ast_node *base = make_typed_leaf(A_IDENT, id, Gsym[id].type), *index, *address;
-        if (!is_pointer(base->type) && !is_array(base->type))
+        ast_node *base = make_typed_leaf(A_IDENT, id, Gsym[id].type), *index;
+        if (!is_pointer(base->type))
             fatalf("indexing non-pointer\n");
         scan(&Token);
         index = binexpr(0);
@@ -81,9 +81,10 @@ ast_node *assignment_statement(void)
         if (!type_compatible(TYPE_I64, index->type))
             fatalf("index for %s expects i64, got %s on line %d\n",
                    name, type_name(index->type), Line);
-        int element_type = is_array(base->type) ? array_element(base->type) : value_at(base->type);
-        if (!is_array(base->type))
-            address = make_typed_node(A_ADD, base, NULL, make_unary(A_SCALE, index, type_size(element_type)), 0, base->type);
+        int element_type = value_at(base->type);
+        if (element_type == TYPE_VOID)
+            fatalf("cannot index a void pointer on line %d\n", Line);
+        ast_node *address = make_typed_node(A_ADD, base, NULL, make_unary(A_SCALE, index, storage_size(element_type)), 0, base->type);
         ast_node *value = binexpr(0);
         if (!type_compatible(element_type, value->type))
         {
@@ -91,8 +92,7 @@ ast_node *assignment_statement(void)
             fatalf("assignment to %s[] expects %s, got %s on line %d\n",
                    name, type_name(element_type), type_name(value->type), Line);
         }
-        ast_node *target = is_array(base->type) ? make_typed_node(A_ARRAYINDEX, base, NULL, index, 0, element_type)
-                                               : make_typed_node(A_DEREF, address, NULL, NULL, 0, element_type);
+        ast_node *target = make_typed_node(A_DEREF, address, NULL, NULL, 0, element_type);
         ast_node *n = make_typed_node(A_ASSIGN, target, NULL, coerce_interface(value, element_type), 0, element_type);
         match_semi();
         return n;
@@ -112,9 +112,10 @@ ast_node *assignment_statement(void)
             match_semi();
             return call;
         }
-        if (Gsym[id].stype != S_VAR || Gsym[id].type < TYPE_STRUCT_BASE)
+        int type_at_base = is_pointer(Gsym[id].type) ? value_at(Gsym[id].type) : Gsym[id].type;
+        if (Gsym[id].stype != S_VAR || type_at_base < TYPE_STRUCT_BASE || type_at_base >= TYPE_STRUCT_POINTER_BASE)
             fatalf("field assignment needs a struct variable\n");
-        int layout = (is_pointer(Gsym[id].type) ? value_at(Gsym[id].type) : Gsym[id].type) - TYPE_STRUCT_BASE;
+        int layout = type_at_base - TYPE_STRUCT_BASE;
         scan(&Token);
         if (Token.token != T_IDENT)
             fatalf("field name expected\n");

@@ -1,5 +1,11 @@
 add_subdirectory(scanner)
 
+if(EXISTS "${KYOTO_STDLIB_DIR}/containers/dynarray.kyo")
+    add_test(NAME dynarray COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
+        "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/dynarray.cmake")
+    set_tests_properties(dynarray PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}")
+endif()
+
 if(WIN32)
     add_test(NAME windows_native COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
         "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/windows/native.cmake")
@@ -20,7 +26,6 @@ if(UNIX)
     add_test(NAME basic_types COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/basic_types.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
     add_test(NAME generic_struct COMMAND $<TARGET_FILE:kyoto> run tests/generic_struct.kyo)
     set_tests_properties(generic_struct PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    add_test(NAME unsafe_array COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unsafe_array.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
     add_test(NAME enum_values COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/enum_values.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
     add_test(NAME union_values COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/union_values.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})
     add_test(NAME function_values COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/function_values.sh $<TARGET_FILE:kyoto> ${CMAKE_SOURCE_DIR})

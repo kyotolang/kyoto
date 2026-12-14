@@ -1,0 +1,64 @@
+import std::containers::dynarray;
+
+struct pair { left: i64; right: i64; }
+enum state { idle, busy }
+union outcome { ok: i64; empty; }
+
+function twice(value: i64) -> i64 { return value * 2; }
+
+unsafe function replace<T>(target: *T, value: T) {
+    *target = value;
+}
+
+function repeat<T>(value: T, remaining: i64) -> T {
+    if (remaining == 0) { return value; }
+    return repeat<T>(value, remaining - 1);
+}
+
+function main() -> i64 {
+    val array = dynarray::new<pair>();
+    val another = dynarray::new<pair>();
+    if (another.length() != 0 || array.length() != 0) { return 1; }
+    array.append(pair{ left: 1, right: 2, });
+    array.append(pair{ left: 3, right: 4 });
+    array.append(pair{ left: 5, right: 6 });
+    val first = array.get(0);
+    array.set(0, pair{ left: 7, right: 8 });
+    if (array.length() != 3 || first.left != 1 || first.right != 2) { return 2; }
+    if (array.get(0).right != 8 || array.get(1).left != 3 || array.get(2).right != 6) { return 3; }
+
+    val flags = dynarray::new<bool>();
+    flags.append(false);
+    flags.append(true);
+    if (flags.get(0) || !repeat<bool>(flags.get(1), 2)) { return 4; }
+
+    val references = dynarray::new<*pair>();
+    var reference = &pair{ left: 10, right: 11 };
+    references.append(reference);
+    references.append(null);
+    if (references.get(0) != reference || references.get(1) != null) { return 5; }
+    var index = 0;
+    while (index < 128) {
+        val element = &pair{ left: index, right: index + 1 };
+        references.append(element);
+        index = index + 1;
+    }
+    if (references.get(0).right != 11 || references.get(129).right != 128) { return 7; }
+
+    var mode = state::idle;
+    var result = outcome::empty();
+    var callback = twice;
+    unsafe {
+        val mode_pointer: *state = &mode;
+        val result_pointer: *outcome = &result;
+        val callback_pointer: *function(i64) -> i64 = &callback;
+        val nested: **pair = &reference;
+        replace<state>(mode_pointer, state::busy);
+        replace<outcome>(result_pointer, outcome::ok(42));
+        if (*mode_pointer != state::busy || (*result_pointer).ok != 42 ||
+            (*callback_pointer)(21) != 42) { return 6; }
+        **nested = pair{ left: 15, right: 16 };
+        if (references.get(0).right != 16) { return 8; }
+    }
+    return 0;
+}

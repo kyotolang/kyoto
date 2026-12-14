@@ -5,29 +5,9 @@
 #include <internal/global/global.h>
 #include <internal/sym/symbol.h>
 
-#define PTR_STEP 16
-#define MAX_ARRAY_TYPES 1024
-static int array_elements[MAX_ARRAY_TYPES];
-static int array_count;
-
-int array_of(int element)
-{
-    for (int i = 0; i < array_count; i++)
-        if (array_elements[i] == element)
-            return TYPE_ARRAY_BASE + i;
-    if (array_count == MAX_ARRAY_TYPES)
-        fatalf("too many array types\n");
-    array_elements[array_count] = element;
-    return TYPE_ARRAY_BASE + array_count++;
-}
-
-int is_array(int type) { return type >= TYPE_ARRAY_BASE && type < TYPE_ARRAY_BASE + array_count; }
-int array_element(int type)
-{
-    if (!is_array(type))
-        fatalf("array_element() on non-array type %d\n", type);
-    return array_elements[type - TYPE_ARRAY_BASE];
-}
+#define RAW_POINTER_BASE 5000
+static int pointees[TYPE_ENUM_BASE - RAW_POINTER_BASE];
+static int pointer_count;
 int is_enum(int type) { return type >= TYPE_ENUM_BASE && type < TYPE_ENUM_BASE + NSYMBOLS; }
 int is_union(int type) { return type >= TYPE_UNION_BASE && type < TYPE_UNION_BASE + NSYMBOLS; }
 int is_interface(int type) { return type >= TYPE_INTERFACE_BASE && type < TYPE_INTERFACE_BASE + NSYMBOLS; }
@@ -60,28 +40,32 @@ int function_is_unsafe(int type) { return function_types[type - TYPE_FUNCTION_BA
 
 int pointer_to(int type)
 {
-    if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE)
+    if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_BASE + NSYMBOLS)
         return type + TYPE_STRUCT_BASE;
-    return type + PTR_STEP;
+    for (int i = 0; i < pointer_count; i++)
+        if (pointees[i] == type)
+            return RAW_POINTER_BASE + i;
+    if (pointer_count == TYPE_ENUM_BASE - RAW_POINTER_BASE)
+        fatalf("too many pointer types\n");
+    pointees[pointer_count] = type;
+    return RAW_POINTER_BASE + pointer_count++;
 }
 
 int value_at(int type)
 {
     if (!is_pointer(type))
         fatalf("value_at() on non-pointer type %d\n", type);
-    return type >= TYPE_STRUCT_POINTER_BASE ? type - TYPE_STRUCT_BASE : type - PTR_STEP;
+    return type >= TYPE_STRUCT_POINTER_BASE ? type - TYPE_STRUCT_BASE : pointees[type - RAW_POINTER_BASE];
 }
 
 int is_pointer(int type)
 {
-    return (type >= TYPE_VOID + PTR_STEP && type < TYPE_INTERFACE_BASE) ||
+    return (type >= RAW_POINTER_BASE && type < RAW_POINTER_BASE + pointer_count) ||
            (type >= TYPE_STRUCT_POINTER_BASE && type < TYPE_STRUCT_POINTER_BASE + NSYMBOLS);
 }
 
 int type_size(int type)
 {
-    if (is_array(type))
-        return 8;
     if (is_interface(type))
         return 8;
     if (is_enum(type))
@@ -114,16 +98,18 @@ int type_size(int type)
     }
 }
 
+int storage_size(int type)
+{
+    if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE)
+    {
+        int size = struct_size(type - TYPE_STRUCT_BASE);
+        return size ? size : 8;
+    }
+    return type_size(type);
+}
+
 const char *type_name(int type)
 {
-    if (is_array(type))
-    {
-        static char names[4][80];
-        static int next;
-        char *name = names[next++ % 4];
-        snprintf(name, 80, "array<%.72s>", type_name(array_element(type)));
-        return name;
-    }
     if (is_interface(type))
         return Gsym[type - TYPE_INTERFACE_BASE].name;
     if (is_enum(type))
@@ -187,7 +173,7 @@ int type_compatible(int expected, int actual)
     if (expected == actual)
         return 1;
     if (actual == TYPE_NULL)
-        return is_pointer(expected) || is_array(expected) || is_function_type(expected) || is_interface(expected);
+        return is_pointer(expected) || is_function_type(expected) || is_interface(expected);
     if (is_interface(expected))
     {
         int concrete = actual >= TYPE_STRUCT_POINTER_BASE && actual < TYPE_STRUCT_POINTER_BASE + NSYMBOLS ?
@@ -199,7 +185,7 @@ int type_compatible(int expected, int actual)
         return 0;
     if (actual == TYPE_BOOL)
         return expected == TYPE_U8 || expected == TYPE_I32 || expected == TYPE_I64;
-    if (is_array(expected) || is_array(actual) || is_enum(expected) || is_enum(actual) ||
+    if (is_enum(expected) || is_enum(actual) ||
         is_union(expected) || is_union(actual) || is_function_type(expected) || is_function_type(actual) ||
         is_type_parameter(expected) || is_type_parameter(actual) || is_interface(actual))
         return 0;

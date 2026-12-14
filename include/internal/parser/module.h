@@ -16,5 +16,6 @@ int resolve_name(const char *name);
 int resolve_qualified(const char *alias, const char *name, source_span span);
 void compile_source(const char *path, const char *module);
 function_source save_function_source(void);
-void remember_generic_method(int method, function_source source);
+void remember_generic_function(int function, function_source source);
 int specialize_generic_method(int method, int receiver);
+int specialize_generic_function(int function, const int *args);

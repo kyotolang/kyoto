@@ -106,6 +106,7 @@ int generic_parameter_count(int id);
 int instantiate_struct(int id, const int *args, int count);
 int generic_struct_arguments(int id, int *args);
 int has_type_parameter(int type);
+int substitute_type(int type, const int *args, int count);
 
 typedef struct generic_method_scope
 {

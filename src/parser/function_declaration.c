@@ -9,13 +9,9 @@
 #include <internal/sym/symbol.h>
 #include <internal/util/util.h>
 
-int parse_generic_instance(int id)
+void parse_type_arguments(int *args, int count)
 {
-    int count = generic_parameter_count(id);
-    if (!count)
-        return id;
-    match(T_LT, "<");
-    int args[4];
+    match(T_LT, "type arguments beginning with <");
     for (int i = 0; i < count; i++)
     {
         args[i] = parse_type();
@@ -23,6 +19,12 @@ int parse_generic_instance(int id)
             match(T_COMMA, ",");
     }
     match(T_GT, ">");
+}
+
+int parse_generic_instance(int id)
+{
+    int args[4], count = generic_parameter_count(id);
+    parse_type_arguments(args, count);
     return instantiate_struct(id, args, count);
 }
 
@@ -59,16 +61,6 @@ int parse_type(void)
             result = parse_type();
         }
         type = function_type(params, count, result, unsafe_fn);
-    }
-    else if (Token.token == T_ARRAY)
-    {
-        scan(&Token);
-        match(T_LT, "<");
-        int element = parse_type();
-        if (element == TYPE_VOID || element == TYPE_NULL || is_array(element))
-            fatalf("invalid array element type on line %d\n", Line);
-        match(T_GT, ">");
-        type = array_of(element);
     }
     else if (Token.token == T_IDENT)
     {
@@ -135,11 +127,6 @@ type_suffix:
         pointers++;
         scan(&Token);
     }
-    if (pointers && (is_array(type) || is_enum(type) || is_union(type) ||
-                     is_function_type(type) || is_type_parameter(type) || is_interface(type)))
-        fatalf("pointers to arrays, enums, unions and functions are not supported\n");
-    if (pointers > 1 && type >= TYPE_STRUCT_BASE)
-        fatalf("nested pointers to structs are not supported yet\n");
     while (pointers--)
         type = pointer_to(type);
     return type;
@@ -181,7 +168,29 @@ static int parse_method_receiver(generic_method_scope *scope, int specialization
     return TYPE_STRUCT_BASE + instantiate_struct(generic, scope->types, scope->count);
 }
 
-ast_node *function_declaration(int specialization)
+static void parse_function_type_parameters(generic_method_scope *scope, const int *args)
+{
+    match(T_LT, "<");
+    for (;;)
+    {
+        int i = scope->count;
+        if (i == 4)
+            fatalf("at most four generic parameters are supported\n");
+        match_ident();
+        for (int j = 0; j < i; j++)
+            if (!strcmp(scope->names[j], Text))
+                fatalf("duplicate generic parameter %s on line %d\n", Text, Line);
+        strcpy(scope->names[i], Text);
+        scope->types[i] = args ? args[i] : TYPE_PARAM_BASE + i;
+        scope->count++;
+        if (Token.token != T_COMMA)
+            break;
+        scan(&Token);
+    }
+    match(T_GT, ">");
+}
+
+ast_node *function_declaration(int specialization, const int *type_args, const char *instance_name)
 {
     function_source source = save_function_source();
     generic_method_scope scope = {0};
@@ -221,7 +230,8 @@ ast_node *function_declaration(int specialization)
         fatalf("private function needs a receiver on line %d\n", Line);
     source_span name_span = Token.span;
     match_ident();
-    char full[TEXTLEN + 1];
+    char full[TEXTLEN + 1], label[TEXTLEN + 1];
+    strcpy(label, Text);
     if (receiver_struct >= 0)
     {
         if (snprintf(full, sizeof(full), "%s__%s__%c", Gsym[receiver_struct].name, Text, receiver_pointer ? 'p' : 'v') >= (int)sizeof(full))
@@ -235,6 +245,8 @@ ast_node *function_declaration(int specialization)
             fprintf(stderr, "warning: mixed value and pointer receivers for %s on line %d\n",
                     Gsym[receiver_struct].name, Line);
     }
+    else if (instance_name)
+        strcpy(full, instance_name);
     else if (ModulePrefix[0])
     {
         if (snprintf(full, sizeof(full), "%s__%s", ModulePrefix, Text) >= sizeof(full))
@@ -242,8 +254,12 @@ ast_node *function_declaration(int specialization)
     }
     else
         strcpy(full, Text);
-    char label[TEXTLEN + 1];
-    strcpy(label, Text);
+    if (receiver_struct < 0 && Token.token == T_LT)
+    {
+        if (!strcmp(full, "main"))
+            fatalf("main cannot be generic\n");
+        parse_function_type_parameters(&scope, type_args);
+    }
     if (findglob(full) >= 0)
         fatalf("duplicate function %s\n", full);
     id = addglob(full, TYPE_VOID, S_FUNC, 0);
@@ -255,10 +271,11 @@ ast_node *function_declaration(int specialization)
         Gsym[id].method_private = is_private;
         Gsym[id].method_name = strdup(label);
     }
-    if (scope.count && specialization < 0)
+    if (scope.count && specialization < 0 && !type_args)
     {
-        Gsym[id].generic_method = 1;
-        remember_generic_method(id, source);
+        Gsym[id].generic_template = 1;
+        Gsym[id].type_params = receiver_struct < 0 ? scope.count : 0;
+        remember_generic_function(id, source);
     }
     const generic_method_scope *previous_scope = set_generic_method_scope(scope.count ? &scope : NULL);
     Functionid = id;

@@ -36,12 +36,12 @@ static struct
 {
     char path[PATH_MAX], prefix[TEXTLEN + 1];
     struct module_alias *aliases;
-    FILE *method_input;
+    FILE *generic_input;
     int state;
 } modules[NSYMBOLS];
 static int module_count;
 static int current_module = -1;
-static function_source generic_method_sources[NSYMBOLS];
+static function_source generic_sources[NSYMBOLS];
 static char project_root[PATH_MAX], std_root[PATH_MAX], compiler_dir[PATH_MAX], project_name[TEXTLEN + 1];
 static ast_node *global_initializers;
 static int global_init_offset;
@@ -193,10 +193,10 @@ function_source save_function_source(void)
     return source;
 }
 
-void remember_generic_method(int method, function_source source)
+void remember_generic_function(int function, function_source source)
 {
-    generic_method_sources[method] = source;
-    modules[current_module].method_input = Infile;
+    generic_sources[function] = source;
+    modules[current_module].generic_input = Infile;
 }
 
 static void restore_function_source(function_source source, FILE *input)
@@ -211,9 +211,9 @@ static void restore_function_source(function_source source, FILE *input)
     strcpy(ModulePrefix, modules[current_module].prefix);
 }
 
-int specialize_generic_method(int method, int receiver)
+static int specialize_function(int function, int receiver, const int *args, const char *name)
 {
-    // Parse the method with concrete types while the caller's parser state is suspended.
+    // Parse the function with concrete types while the caller's parser state is suspended.
     function_source caller = save_function_source();
     FILE *caller_input = Infile;
     char caller_text[TEXTLEN + 1];
@@ -227,7 +227,7 @@ int specialize_generic_method(int method, int receiver)
     if (local_count)
     {
         if (!locals)
-            fatalf("out of memory while specializing method\n");
+            fatalf("out of memory while specializing function\n");
         memcpy(locals, Gsym + caller_locals + 1, locals_size);
         memset(Gsym + caller_locals + 1, 0, locals_size);
     }
@@ -237,7 +237,7 @@ int specialize_generic_method(int method, int receiver)
     Functionid = -1;
     LocalOffset = UnsafeDepth = LoopDepth = 0;
     const generic_method_scope *caller_scope = set_generic_method_scope(NULL);
-    function_source source = generic_method_sources[method];
+    function_source source = generic_sources[function];
     source_model_mark model_before = source_model_save();
     int globals_before = Globs, diagnostics_before = DiagnosticCount;
     jmp_buf recovery;
@@ -246,11 +246,11 @@ int specialize_generic_method(int method, int receiver)
     RecoveryPoint = &recovery;
     if (!setjmp(recovery))
     {
-        restore_function_source(source, modules[source.module].method_input);
-        ast_node *tree = function_declaration(receiver);
+        restore_function_source(source, modules[source.module].generic_input);
+        ast_node *tree = function_declaration(receiver, args, name);
         if (DiagnosticCount == diagnostics_before)
         {
-            if (!CheckMode && !has_type_parameter(TYPE_STRUCT_BASE + receiver))
+            if (!CheckMode && (receiver < 0 || !has_type_parameter(TYPE_STRUCT_BASE + receiver)))
                 genAST(tree, NOREG, 0);
             result = tree->v.id;
         }
@@ -281,6 +281,30 @@ int specialize_generic_method(int method, int receiver)
         exit(1);
     }
     return result;
+}
+
+int specialize_generic_method(int method, int receiver)
+{
+    return specialize_function(method, receiver, NULL, NULL);
+}
+
+int specialize_generic_function(int function, const int *args)
+{
+    char name[TEXTLEN + 1];
+    int length = snprintf(name, sizeof(name), "%s$inst", Gsym[function].name);
+    if (length < 0 || length >= (int)sizeof(name))
+        fatalf("generic function instance name too long\n");
+    for (int i = 0; i < Gsym[function].type_params; i++)
+    {
+        int added = snprintf(name + length, sizeof(name) - length, "_%d", args[i]);
+        if (added < 0 || added >= (int)sizeof(name) - length)
+            fatalf("generic function instance name too long\n");
+        length += added;
+    }
+    int existing = findglob(name);
+    if (existing >= 0)
+        return existing;
+    return specialize_function(function, -1, args, name);
 }
 
 static void compile_declaration(void)
@@ -315,8 +339,8 @@ static void compile_declaration(void)
             global_initializers = global_initializers ? make_node(A_GLUE, global_initializers, NULL, initializer, 0) : initializer;
         return;
     }
-    ast_node *tree = function_declaration(-1);
-    if (!CheckMode && !Gsym[tree->v.id].generic_method)
+    ast_node *tree = function_declaration(-1, NULL, NULL);
+    if (!CheckMode && !Gsym[tree->v.id].generic_template)
         genAST(tree, NOREG, 0);
     freeloclsyms();
     Functionid = -1;
@@ -527,7 +551,7 @@ void compile_source(const char *path, const char *module)
     {
         checked_declaration();
     }
-    if (Infile != source_override_input && Infile != modules[slot].method_input)
+    if (Infile != source_override_input && Infile != modules[slot].generic_input)
         fclose(Infile);
     modules[slot].state = 2;
     Infile = saved_input;
@@ -592,8 +616,8 @@ static void compile_files(char **files, int count, char *assembly)
         fclose(Outfile);
     }
     for (int i = 0; i < module_count; i++)
-        if (modules[i].method_input && modules[i].method_input != source_override_input)
-            fclose(modules[i].method_input);
+        if (modules[i].generic_input && modules[i].generic_input != source_override_input)
+            fclose(modules[i].generic_input);
 }
 
 #ifndef _WIN32

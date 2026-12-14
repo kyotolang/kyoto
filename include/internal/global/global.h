@@ -32,7 +32,8 @@ struct symtable
     int method_owner;   // struct symbol id + 1; zero for ordinary functions
     int method_pointer;
     int method_private;
-    int generic_method;
+    int generic_template;
+    int type_params;    // explicit type parameters of a free function
     char *method_name;
     const char *source_path;
     source_span declaration;

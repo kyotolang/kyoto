@@ -265,8 +265,6 @@ static int keyword(char *s)
     case 'a':
         if (!strcmp(s, "as"))
             return T_AS;
-        if (!strcmp(s, "array"))
-            return T_ARRAY;
         break;
     case 'b':
         if (!strcmp(s, "break"))
@@ -396,6 +394,25 @@ static void putback(int c)
 static int skip(void)
 {
     int c = next();
+
+    if (last_start.offset == 0 && c == 0xef)
+    {
+        // Count the UTF-8 BOM in source positions, but skip it as a token.
+        fpos_t position;
+        if (fgetpos(Infile, &position) == 0)
+        {
+            if (fgetc(Infile) == 0xbb && fgetc(Infile) == 0xbf)
+            {
+                ScannerCursor.offset += 2;
+                ScannerCursor.column += 2;
+                c = next();
+            }
+            else if (fsetpos(Infile, &position) != 0)
+            {
+                fatalf("cannot restore source position\n");
+            }
+        }
+    }
 
     while (1)
     {
