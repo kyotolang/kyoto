@@ -3,6 +3,15 @@ struct string {
     private length: i64;
 }
 
+interface stringable {
+    function toString() -> string;
+}
+
+function __from_bool(value: bool) -> string {
+    if (value) { return "true"; }
+    return "false";
+}
+
 function size(text: string) -> i64 {
     return text.length;
 }

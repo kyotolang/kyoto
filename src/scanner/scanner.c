@@ -276,6 +276,10 @@ static int keyword(char *s)
         if (!strcmp(s, "continue"))
             return T_CONTINUE;
         break;
+    case 'd':
+        if (!strcmp(s, "defer"))
+            return T_DEFER;
+        break;
     case 'e':
         if (!strcmp(s, "else"))
             return T_ELSE;
@@ -301,6 +305,8 @@ static int keyword(char *s)
             return T_RETURN;
         break;
     case 'p':
+        if (!strcmp(s, "panic"))
+            return T_PANIC;
         if (!strcmp(s, "private"))
             return T_PRIVATE;
         break;
@@ -333,6 +339,8 @@ static int keyword(char *s)
             return T_FUNCTION;
         break;
     case 's':
+        if (!strcmp(s, "spawn"))
+            return T_SPAWN;
         if (!strcmp(s, "struct"))
             return T_STRUCT;
         if (!strcmp(s, "step"))

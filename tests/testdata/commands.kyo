@@ -1,0 +1,93 @@
+import std::io;
+import std::string;
+import std::testing;
+
+struct resource { label: string; }
+struct fixture { nested: resource; count: i64; }
+var cleaned = 0;
+
+function (value: *resource) destroy() {
+    io::println(value.label);
+}
+
+function record(value: i64) {
+    cleaned = cleaned * 10 + value;
+}
+
+function return_with_cleanups() -> i64 {
+    var current = 1;
+    defer record(current);
+    current = 2;
+    val callback = record;
+    defer callback(current);
+    current = 3;
+    return 42;
+}
+
+function ordinary() {
+    panic("ordinary function should not run");
+}
+
+function Normal_Test() -> bool {
+    return return_with_cleanups() == 42 && cleaned == 21;
+}
+
+function (value: *fixture) Receiver_Test() {
+    if (value.count != 0 || string::size(value.nested.label) != 0) {
+        panic("receiver must be zero-initialized");
+    }
+}
+
+function panic_leaf() {
+    val inner = &resource{ label: "clean inner" };
+    defer inner.destroy();
+    panic("expected failure");
+}
+
+function Panic_Test() {
+    defer io::println("clean outer");
+    panic_leaf();
+    ordinary();
+}
+
+function panic_cleanup() {
+    panic("cleanup failed");
+}
+
+function NestedPanic_Test() {
+    defer io::println("remaining cleanup");
+    defer panic_cleanup();
+    panic("initial failure");
+}
+
+function Isolation_Test() -> bool {
+    return cleaned == 0;
+}
+
+function Status_Test() -> i64 {
+    return 256;
+}
+
+function Bool_Test() -> bool {
+    return false;
+}
+
+function Exit_Test() {
+    io::exit(17);
+}
+
+function (value: *fixture) methodFail_Test() {
+    testing::assert(value.count == 1, "fixture count should be 1");
+}
+
+function IntegerAssertion_Test() {
+    testing::assert_eq_i64(-4, 7);
+}
+
+function StringAssertion_Test() {
+    testing::assert_eq_string("expected text", "actual text");
+}
+
+function main() {
+    panic("main should not run under test");
+}

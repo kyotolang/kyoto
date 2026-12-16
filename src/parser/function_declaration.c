@@ -190,9 +190,10 @@ static void parse_function_type_parameters(generic_method_scope *scope, const in
     match(T_GT, ">");
 }
 
-ast_node *function_declaration(int specialization, const int *type_args, const char *instance_name)
+ast_node *function_declaration(int specialization, const int *type_args, const char *instance_name, int declaration)
 {
     function_source source = save_function_source();
+    source_model_mark header = source_model_save();
     generic_method_scope scope = {0};
     int id, ret = TYPE_VOID, params = 0;
     int is_private = Token.token == T_PRIVATE;
@@ -203,9 +204,9 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
         scan(&Token);
     match(T_FUNCTION, "function");
     int receiver_type = 0, receiver_pointer = 0, receiver_struct = -1;
-    char receiver_name[TEXTLEN + 1] = "";
+    char receiver_name[TEXTLEN + 1] = "", receiver_label[TEXTLEN + 1] = "";
     source_span receiver_span = {0};
-    if (Token.token == T_LPAREN)
+    if (declaration != FUNCTION_LITERAL && Token.token == T_LPAREN)
     {
         scan(&Token);
         receiver_span = Token.span;
@@ -217,6 +218,8 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
             receiver_pointer = 1;
             scan(&Token);
         }
+        if (Token.token == T_IDENT)
+            strcpy(receiver_label, Text);
         receiver_type = parse_method_receiver(&scope, specialization, &receiver_struct);
         if (receiver_type < TYPE_STRUCT_BASE || receiver_type >= TYPE_STRUCT_POINTER_BASE)
             fatalf("method receiver must be a struct on line %d\n", Line);
@@ -229,18 +232,29 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
     else if (is_private)
         fatalf("private function needs a receiver on line %d\n", Line);
     source_span name_span = Token.span;
-    match_ident();
     char full[TEXTLEN + 1], label[TEXTLEN + 1];
-    strcpy(label, Text);
-    if (receiver_struct >= 0)
+    if (declaration == FUNCTION_LITERAL)
+    {
+        strcpy(label, "anonymous");
+    }
+    else
+    {
+        match_ident();
+        strcpy(label, Text);
+    }
+    if (declaration == FUNCTION_LITERAL)
+    {
+        snprintf(full, sizeof(full), "__kyoto$anonymous_%d", next_label());
+    }
+    else if (receiver_struct >= 0)
     {
         if (snprintf(full, sizeof(full), "%s__%s__%c", Gsym[receiver_struct].name, Text, receiver_pointer ? 'p' : 'v') >= (int)sizeof(full))
             fatalf("method name too long\n");
-        if (find_declared_method(receiver_struct, Text, receiver_pointer) >= 0)
+        if (declaration < 0 && find_declared_method(receiver_struct, Text, receiver_pointer) >= 0)
             fatalf("duplicate method %s on line %d\n", Text, Line);
-        if (specialization < 0 && find_declared_method(receiver_struct, Text, !receiver_pointer) >= 0)
+        if (declaration < 0 && specialization < 0 && find_declared_method(receiver_struct, Text, !receiver_pointer) >= 0)
             fprintf(stderr, "warning: both value and pointer receivers define %s on line %d\n", Text, Line);
-        else if (specialization < 0 && has_method_receiver(receiver_struct, !receiver_pointer) &&
+        else if (declaration < 0 && specialization < 0 && has_method_receiver(receiver_struct, !receiver_pointer) &&
                  !has_method_receiver(receiver_struct, receiver_pointer))
             fprintf(stderr, "warning: mixed value and pointer receivers for %s on line %d\n",
                     Gsym[receiver_struct].name, Line);
@@ -260,24 +274,30 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
             fatalf("main cannot be generic\n");
         parse_function_type_parameters(&scope, type_args);
     }
-    if (findglob(full) >= 0)
-        fatalf("duplicate function %s\n", full);
-    id = addglob(full, TYPE_VOID, S_FUNC, 0);
-    Gsym[id].unsafe_fn = is_unsafe;
-    if (receiver_struct >= 0)
+    id = declaration;
+    if (declaration < 0)
     {
-        Gsym[id].method_owner = receiver_struct + 1;
-        Gsym[id].method_pointer = receiver_pointer;
-        Gsym[id].method_private = is_private;
-        Gsym[id].method_name = strdup(label);
+        if (findglob(full) >= 0)
+            fatalf("duplicate function %s\n", full);
+        id = addglob(full, TYPE_VOID, S_FUNC, 0);
+        Gsym[id].unsafe_fn = is_unsafe;
+        Gsym[id].trace_name = function_trace_name(label, receiver_struct >= 0 ? receiver_label : NULL, receiver_pointer);
+        if (receiver_struct >= 0)
+        {
+            Gsym[id].method_owner = receiver_struct + 1;
+            Gsym[id].method_pointer = receiver_pointer;
+            Gsym[id].method_private = is_private;
+            Gsym[id].method_name = strdup(label);
+        }
+        if (scope.count && specialization < 0 && !type_args)
+        {
+            Gsym[id].generic_template = 1;
+            Gsym[id].type_params = receiver_struct < 0 ? scope.count : 0;
+            remember_generic_function(id, source);
+        }
     }
-    if (scope.count && specialization < 0 && !type_args)
-    {
-        Gsym[id].generic_template = 1;
-        Gsym[id].type_params = receiver_struct < 0 ? scope.count : 0;
-        remember_generic_function(id, source);
-    }
-    const generic_method_scope *previous_scope = set_generic_method_scope(scope.count ? &scope : NULL);
+    const generic_method_scope *previous_scope = declaration == FUNCTION_LITERAL ?
+        NULL : set_generic_method_scope(scope.count ? &scope : NULL);
     Functionid = id;
     freeloclsyms();
     if (receiver_struct >= 0)
@@ -285,7 +305,8 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
         int param_type = receiver_pointer ? pointer_to(receiver_type) : receiver_type;
         Gsym[id].param_types[params] = param_type;
         int param_id = addlocl(receiver_name, param_type, S_VAR, C_PARAM, 1, new_local_offset(param_type));
-        declare_symbol(param_id, receiver_span, receiver_name);
+        if (declaration != FUNCTION_SIGNATURE)
+            declare_symbol(param_id, receiver_span, receiver_name);
         params++;
     }
     match(T_LPAREN, "(");
@@ -302,7 +323,8 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
         type = parse_type();
         Gsym[id].param_types[params] = type;
         int param_id = addlocl(name, type, S_VAR, C_PARAM, 1, new_local_offset(type));
-        declare_symbol(param_id, param_span, name);
+        if (declaration != FUNCTION_SIGNATURE)
+            declare_symbol(param_id, param_span, name);
         params++;
         if (Token.token != T_COMMA)
             break;
@@ -316,8 +338,26 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
     }
     Gsym[id].type = ret;
     Gsym[id].nparams = params;
-    Gsym[id].endlabel = next_label();
-    declare_symbol(id, name_span, label);
+    if (receiver_struct >= 0 && !strcmp(label, "toString") &&
+        (is_private || is_unsafe || params != 1 || ret != TYPE_STRUCT_BASE + findglob("std__string__string")))
+        fatalf("toString must be a public, safe method with no arguments returning string\n");
+    if (declaration < 0)
+    {
+        Gsym[id].endlabel = next_label();
+        declare_symbol(id, name_span, label);
+    }
+    else if (CheckMode)
+    {
+        // The signature already contributed type references to the source model.
+        source_model_restore(header);
+        for (int local = NSYMBOLS - 1; local > Locls; local--)
+            declare_symbol(local, Gsym[local].declaration, Gsym[local].name);
+    }
+    if (declaration == FUNCTION_SIGNATURE)
+    {
+        set_generic_method_scope(previous_scope);
+        return make_function_node(NULL, id, ret);
+    }
     int previous_unsafe = UnsafeDepth;
     UnsafeDepth = is_unsafe;
     int previous_loop = LoopDepth;
@@ -328,6 +368,9 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
     finish_function(id, ScannerPreviousEnd.offset);
     UnsafeDepth = previous_unsafe;
     LoopDepth = previous_loop;
-    set_generic_method_scope(previous_scope);
-    return make_function_node(body, id, ret);
+    if (declaration != FUNCTION_LITERAL)
+        set_generic_method_scope(previous_scope);
+    ast_node *tree = make_function_node(body, id, ret);
+    tree->span = (source_span){source.first_token.span.start, ScannerPreviousEnd};
+    return tree;
 }

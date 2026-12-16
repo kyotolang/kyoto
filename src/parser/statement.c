@@ -53,8 +53,40 @@ ast_node *single_statement(void)
              Gsym[resolve_name(Text)].stype == S_UNION))
             return var_declaration();
         return assignment_statement();
+    case T_FUNCTION:
     case T_SYSCALL:
         return expression_statement();
+    case T_PANIC:
+    {
+        scan(&Token);
+        match_lparen();
+        ast_node *message = binexpr(0);
+        match_rparen();
+        if (message->type != TYPE_STRUCT_BASE + findglob("std__string__string"))
+        {
+            diagnostic_at(message->span);
+            fatalf("panic expects a string message on line %d\n", Line);
+        }
+        match_semi();
+        return make_typed_node(A_PANIC, message, NULL, NULL, 0, TYPE_VOID);
+    }
+    case T_DEFER:
+    case T_SPAWN:
+    {
+        int kind = Token.token;
+        scan(&Token);
+        int literal = Token.token == T_FUNCTION;
+        ast_node *call = binexpr(0);
+        if (call->op != A_FUNCCALL && call->op != A_CALLVALUE && call->op != A_INTERFACECALL)
+        {
+            diagnostic_at(call->span);
+            fatalf("%s expects a function or method call on line %d\n", kind == T_SPAWN ? "spawn" : "defer", Line);
+        }
+        if (Token.token == T_SEMI || !literal ||
+            (Token.token != T_RBRACE && Token.span.start.line == ScannerPreviousEnd.line))
+            match_semi();
+        return make_typed_node(kind == T_SPAWN ? A_SPAWN : A_DEFER, call, NULL, NULL, 0, TYPE_VOID);
+    }
     case T_UNSAFE:
     {
         scan(&Token);

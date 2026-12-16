@@ -1,5 +1,7 @@
+import std::testing;
 import std::io;
 import std::string;
+import std::unsafe::mem;
 
 struct dynarray<T> {
     private values: *T;
@@ -23,7 +25,7 @@ function (items: *dynarray<T>) append(value: T) -> i64 {
         if (items.size == items.capacity) {
             val next_capacity = items.capacity * 2;
             if (next_capacity <= items.capacity) {
-                io::exit(1);
+                panic("capacity overflow");
             }
             val next = alloc<T>(next_capacity);
             var index = 0;
@@ -41,13 +43,26 @@ function (items: *dynarray<T>) append(value: T) -> i64 {
     return items.size;
 }
 
+function (items: *dynarray<T>) remove(index: i64) -> i64 {
+    items.check_index(index);
+    val last = items.size - 1;
+    unsafe {
+        val data = mem::item_bytes<T>(items.values, 0);
+        val stride = mem::item_size<T>();
+        val tail = last - index;
+        if (tail > 0) {
+            val destination = data + index * stride;
+            mem::memmove(destination, destination + stride, tail * stride);
+        }
+        mem::memzero(data + last * stride, stride);
+    }
+    items.size = last;
+    return last;
+}
+
 private function (items: *dynarray<T>) check_index(index: i64) {
     if (index < 0 || index >= items.size) {
-        val message = "dynarray index out of bounds\n";
-        unsafe {
-            io::write(2, string::bytes(message), string::size(message));
-        }
-        io::exit(1);
+        panic("dynarray index out of bounds");
     }
 }
 
@@ -64,4 +79,22 @@ function (items: *dynarray<T>) set(index: i64, value: T) {
         val data = items.values;
         data[index] = value;
     }
+}
+
+function size_Test() {
+    val t = new<i64>();
+    testing::assert_eq<i64>(t.size, 0);
+
+    t.append(1);
+
+    testing::assert_eq<i64>(t.size, 1);
+
+    testing::assert_eq<i64>(0, t.remove(0));
+    testing::assert_eq<i64>(0, t.length());
+
+    for (i64 i in 0..5) {
+        t.append(i);
+    }
+
+    testing::assert_eq<i64>(5, t.length());
 }

@@ -83,7 +83,7 @@ Integer literals are decimal digits with no type suffix. A leading `-` is a unar
 
 Strings use double quotes. Escapes are `\n`, `\t`, `\r`, `\0`, `\"`, and `\\`. An embedded zero is data, not a terminator. The current scanner permits a literal newline in a string. Literal length is limited to 512 bytes. The compiler treats strings as bytes and does not validate UTF-8.
 
-Reserved words are `as`, `bool`, `break`, `continue`, `else`, `enum`, `false`, `for`, `function`, `i32`, `i64`, `if`, `import`, `in`, `interface`, `null`, `private`, `return`, `step`, `struct`, `syscall`, `true`, `u8`, `union`, `unsafe`, `val`, `var`, `void`, and `while`. `print` is an ordinary identifier. Import `std::io` to use `io::print`.
+Reserved words are `as`, `bool`, `break`, `continue`, `defer`, `else`, `enum`, `false`, `for`, `function`, `i32`, `i64`, `if`, `import`, `in`, `interface`, `null`, `panic`, `private`, `return`, `spawn`, `step`, `struct`, `syscall`, `true`, `u8`, `union`, `unsafe`, `val`, `var`, `void`, and `while`. `print` is an ordinary identifier. Import `std::io` to use `io::print`.
 
 The language uses these operators and delimiters. `+` `-` `*` `/` `%` `=` `==` `!=` `<` `<=` `>` `>=` `!` `&&` `||` `&` `->` `..` `::` `.` `;` `,` `:` `(` `)` `{` `}` `[` `]`. Semicolons end declarations and simple statements.
 
@@ -95,17 +95,19 @@ Primitive value types are `u8`, `i32`, `i64`, and `bool` (`true` and `false`). `
 struct pair { left: i64; right: i64; }
 ```
 
-Each field has `name: type;`. Prefix `private` restricts field access to the module declaring that struct. Struct names and functions become usable after their declarations; forward declarations are not supported.
+Each field has `name: type;`. Prefix `private` restricts field access to the module declaring that struct. Declare a type before using it in another type declaration or in a function signature.
 
 Pointer types are written `*T` or `T*`. The pointee may be a type parameter, a struct, an enum, a union, an interface, a function type, a primitive or another pointer. Pointers directly to structs are managed. Other pointers require `unsafe` for dereferencing. Use an explicit type when initializing a binding with `null`, as in `val missing: *pair = null;`. `null` is accepted for pointers, function values, and interfaces. Pointers and function values can be compared with `null`.
 
-A struct literal supplies every field in declaration order:
+A struct literal can supply named fields in any order. Kyoto evaluates the initializers in the order they appear. Omitted fields receive their zero values, so `pair{}` initializes both fields to zero.
 
 ```kyoto
 pair { left: 2, right: 3 }
 ```
 
-The compiler checks initializer, assignment, argument, and return types. Integer values can convert among `u8`, `i32`, and `i64`; narrowing keeps the low 8 or 32 bits. `u8` is unsigned and `i32` is signed. An implicit conversion from `i64`, `i32`, or `u8` to `string` is available only for arguments to a parameter of type `string`. The decimal formatting functions live in `std/string.kyo`.
+The zero value is `0` for integers, `false` for booleans, an empty string for strings, and `null` for pointers, function values, and interfaces. A nested struct gets zero values for its fields. An enum or union starts at its first variant, with a zero-valued payload for a union variant that carries one. A private field can be omitted from a literal outside its module.
+
+The compiler checks initializer, assignment, argument, and return types. Integer values can convert among `u8`, `i32`, and `i64`; narrowing keeps the low 8 or 32 bits. `u8` is unsigned and `i32` is signed. When a call expects a `string` argument, the compiler accepts integers, booleans, and `stringable` values by converting them with `toString()`.
 
 - Generic structs take up to four type parameters. Declare one with `struct box<T> { value: T; }` and construct an instance with `box<i64>{ value: 9 }`.
 - Generic structs can point to their own specialization, as in `struct node<T> { next: *node<T>; value: T; }`. A receiver like `function (item: *node<T>) next() -> *node<T> { return item.next; }` declares `T` for that method's signature and body. Receiver parameters correspond to the struct parameters by position and may have different names.
@@ -138,6 +140,8 @@ unsafe function raw_read(p: *u8) -> u8 { return p[0]; }
 
 The result arrow may be omitted for `void`. A non-void `return` needs a value. `void` functions allow `return;` or reaching the closing brace. Calls take at most six parameters including any receiver. Functions are resolved by name within the current module, or through an import alias with `::`. A function name can also be used as a value, for example `val callback: function(i64, i64) -> i64 = add;`. Call it with `callback(20, 22)`. An `unsafe function(i64) -> i64` value requires an unsafe context at the call site.
 
+Functions and methods are callable throughout their module, including before their declarations. This also lets two functions call each other recursively.
+
 Free functions can declare up to four type parameters. Supply the type arguments explicitly at each call.
 
 ```kyoto
@@ -157,6 +161,8 @@ The receiver name is arbitrary. A method must be declared in the same module as 
 
 An interface describes up to five explicit parameters per method, for example `interface counter { function get() -> i64; }`. A struct value or pointer can be passed where an interface is expected when it has public, safe pointer-receiver methods with matching signatures. Calls dispatch through the interface value. Interface dispatch is implemented, with limitations such as the unsupported comparison of an interface value with `null`.
 
+The built-in `stringable` interface accepts any value and exposes `toString() -> string`. Structs can customize their representation with a public, safe value- or pointer-receiver method of that signature. [Stringable values](std/README.md#stringable-values)
+
 ## 6. Statements and control flow
 
 A body is `{ statement* }`. Supported statements are bindings, assignments, function/method calls, `return`, `unsafe { ... }`, `if`, `while`, `for`, `break`, and `continue`. Assignments use `=`, including `name = expr;`, `name.field = expr;`, `name[index] = expr;`, and `*pointer = expr;` where permitted by the type and safety rules. A call used as a statement ends in `;`.
@@ -167,7 +173,26 @@ while (condition) { ... }
 for (i64 i in 0..5 step 1) { ... }
 ```
 
-Conditions are expressions; zero is false and nonzero is true. `else` requires a braced block; there is no dedicated `else if` grammar. A `for` range includes both endpoints. `step` is optional and defaults to 1. A descending range is selected only when both bounds are integer literals and `start > end`. `break` and `continue` are valid only in a loop; `continue` in a `for` loop still runs the step expression.
+Conditions are expressions; zero is false and nonzero is true. `else` requires a braced block; there is no dedicated `else if` grammar. A `for` range includes its start and excludes its end. For example, `0..5` visits 0 through 4. `step` is optional and defaults to 1. A descending range is selected only when both bounds are integer literals and `start > end`. `break` and `continue` are valid only in a loop; `continue` in a `for` loop still runs the step expression.
+
+Use `defer resource.destroy();` to register cleanup for the current function. The receiver and arguments are evaluated when the call is registered. Deferred calls run in reverse registration order when the function returns or when `panic` unwinds it. Register destructors explicitly with `defer`.
+
+An anonymous function is an expression. It can use module-level names and takes local values through explicit parameters. With `defer` or `spawn`, an immediately invoked anonymous function may end at a line break after the call.
+
+```kyoto
+defer function() {
+    io::println("cleanup");
+}();
+
+spawn function(message: string) {
+    defer io::println("done");
+    io::println(message);
+}("working");
+```
+
+`spawn call();` evaluates the receiver and arguments in the caller and starts the call on its own operating-system thread. Spawned calls can execute in parallel with each other and with the caller. An ordinary `return` runs that function's deferred calls. The runtime discards the result of a spawned call and waits for outstanding calls after a normal return from `main`. Shared mutable data requires synchronization.
+
+`panic("message");` prints the message and the Kyoto call stack to standard error. Frames use source module paths and function or method names, such as `std/testing.assert_eq_string`. The runtime runs deferred calls from the innermost function outward and terminates the process with status 1.
 
 ## 7. Expressions
 
@@ -188,6 +213,8 @@ Operators at the same precedence associate left to right. `&&` and `||` short ci
 
 A struct value `T` has value semantics: assignment, argument passing, return, and storage in another struct copy its fields recursively. `&value` creates a managed `*T` referring to the original value. `*managed_pointer` reads a copy; writing through it updates the original. Reassigning a `T` updates its existing box, so pointers previously taken to it continue to see the new value. A pointer to a struct field likewise continues to refer to that field after the parent value is reassigned. The runtime uses a conservative mark-and-sweep collector that keeps objects at stable addresses. It scans the stack and global roots. Reachability may retain an object longer than necessary; programs do not explicitly free managed values.
 
+The collector runs every 64 allocation requests. Each collection retains reachable objects, so a function can keep more than 64 allocations alive at once.
+
 `alloc(size)` returns a `*u8` to GC-managed byte storage. `alloc<T>(count)` reserves zero-initialized storage for `count` values of type `T` and returns a `*T`. Both forms require an `unsafe` context and terminate the program on an invalid size or allocation failure. Raw address-taking, dereferencing, pointer indexing, pointer arithmetic, and `syscall` also require an unsafe context. A managed struct's `&` and `*` operations are safe. The caller must keep pointer indexes within the allocation.
 
 ## 9. Standard interface and target
@@ -201,6 +228,9 @@ Kyoto targets Linux and Windows on x86-64. Write `function main()` for a program
 ```bash
 kyoto build main.kyo -o program
 kyoto run main.kyo
+kyoto tree main.kyo
+kyoto test calculator.kyo
+kyoto test ./...
 kyoto check main.kyo
 kyoto symbols main.kyo
 kyoto query definition main.kyo LINE COLUMN
@@ -209,4 +239,28 @@ kyoto query complete main.kyo LINE COLUMN
 kyoto lsp
 ```
 
-`build` accepts multiple source paths. It produces ELF on Linux and PE on Windows. A Linux build configured for cross-compilation can select PE with `--target windows-x86_64`. `run` builds and runs one file, returning 0 on success and 1 on failure. To observe the program's exit status directly, use `build` and run the resulting executable. Invoking `kyoto main.kyo` without a subcommand emits `out.s`. `check` emits newline-delimited JSON diagnostics. `symbols` and `query` expose editor data. All three support `--stdin` for the contents of an existing source path. The LSP server additionally overlays open imported documents so unsaved changes can be analyzed across files. Diagnostic lines and byte columns are one-based. Byte offsets are zero-based and end positions are exclusive. LSP positions use UTF-16.
+`build` accepts multiple source paths. It produces ELF on Linux and PE on Windows. A Linux build configured for cross-compilation can select PE with `--target windows-x86_64`. `run` builds and runs one file, returning 0 on success and 1 on failure. To observe the program's exit status directly, use `build` and run the resulting executable. Invoking `kyoto main.kyo` without a subcommand emits `out.s`.
+
+`tree` prints the selected file's typed AST after parsing and type checking. The output includes top-level declarations, function bodies, and source positions where available.
+
+`check` emits newline-delimited JSON diagnostics. `symbols` and `query` expose editor data. All three support `--stdin` for the contents of an existing source path. The LSP server additionally overlays open imported documents so unsaved changes can be analyzed across files. Diagnostic lines and byte columns are one-based. Byte offsets are zero-based and end positions are exclusive. LSP positions use UTF-16.
+
+## 11. Unit tests
+
+`kyoto test file.kyo` runs the concrete functions and methods in that file whose names end in `_Test`. A test takes no explicit arguments. Methods receive a fresh zero-initialized receiver. Each test runs in a fresh process, so a panic fails that test and the runner continues with the next one. The command returns 0 if every test passes and 1 on failure or when the file has no tests.
+
+Tests can return `void`, `bool`, or `i64`. Returning normally from a `void` test passes. Boolean tests pass on `true` and integer tests pass on 0.
+
+Import `std::testing` for `assert(condition, message)`, `assert_eq_i64(expected, actual)`, `assert_eq_string(expected, actual)`, and `fail(message)`. Assertions use `panic` on failure, so deferred cleanup runs.
+
+```kyoto
+import std::testing;
+
+function Addition_Test() {
+    testing::assert_eq_i64(42, 20 + 22);
+}
+```
+
+The runner prints an `ok` line for a passing file or a `FAIL` line followed by each failed test's name and captured output. It identifies the file with its module name and path relative to `kyoto.mod`, without the `.kyo` extension.
+
+Run `kyoto test ./...` or `kyoto test ./` to discover tests recursively from the current directory. Pass a path such as `kyoto test std` or `kyoto test std/...` to start in that directory. The runner prints one result per module containing tests and continues after failures, returning 1 if any module fails. Recursive discovery skips hidden entries, symbolic links, `testdata`, and generated directories named `build` or starting with `build-`.

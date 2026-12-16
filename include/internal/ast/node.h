@@ -55,7 +55,21 @@ typedef enum ast_node_kind
     A_CALLVALUE,
     A_INTERFACEBOX,
     A_INTERFACECALL,
+    A_PANIC,
+    A_DEFER,
+    A_TOSTRING,
+    A_STRINGABLEBOX,
+    A_ZEROSTRUCT,
+    A_SPAWN,
 } ast_node_kind;
+
+enum runtime_call
+{
+    RUNTIME_IO_WRITE = 1,
+    RUNTIME_IO_EXIT,
+    RUNTIME_MEMMOVE,
+    RUNTIME_MEMZERO,
+};
 
 typedef struct ast_node ast_node;
 
@@ -89,3 +103,6 @@ ast_node *make_typed_leaf(int op, int64_t value, int type);
 ast_node *make_typed_node(int op, ast_node *left, ast_node *mid, ast_node *right, int64_t value, int type);
 
 ast_node *make_function_node(ast_node *body, int name, int return_type);
+ast_node *make_zero_value(int type);
+void dump_ast(const ast_node *node, int depth);
+void dump_declaration(int id, const char *kind);

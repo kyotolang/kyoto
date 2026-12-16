@@ -120,19 +120,24 @@ int add_enum(char *name);
 void add_enum_variant(int id, const char *name);
 int enum_variant_value(int id, const char *name);
 int enum_variant_count(int id);
+const char *enum_variant_name(int id, int variant);
 int add_union(char *name);
 void add_union_variant(int id, const char *name, int type);
 int union_variant(int id, const char *name);
 int union_variant_type(int id, int variant);
 int union_variant_count(int id);
+const char *union_variant_name(int id, int variant);
 int add_interface(char *name);
 void add_interface_method(int id, const char *name, const int *params, int count, int result);
 int interface_method(int id, const char *name);
 int interface_method_count(int id);
+const char *interface_method_name(int id, int method);
 int interface_method_param_count(int id, int method);
 int interface_method_param_type(int id, int method, int index);
 int interface_method_result(int id, int method);
 int interface_implementation(int id, int method, int struct_id);
+int find_string_override(int type);
+const char *struct_display_name(int id);
 int struct_implements(int id, int struct_id);
 
 #endif // KYOTO_SYM_H

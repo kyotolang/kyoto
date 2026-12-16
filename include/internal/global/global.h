@@ -35,6 +35,7 @@ struct symtable
     int generic_template;
     int type_params;    // explicit type parameters of a free function
     char *method_name;
+    char *trace_name;
     const char *source_path;
     source_span declaration;
 };
@@ -56,6 +57,7 @@ extern_ int UnsafeDepth;
 extern_ int LoopDepth;
 extern_ const char *SourcePath;
 extern_ int CheckMode;
+extern_ int TreeMode;
 extern_ int WindowsTarget;
 extern_ int ScannerActive;
 extern_ source_pos ScannerCursor;
@@ -65,4 +67,5 @@ extern_ source_span DiagnosticSpan;
 extern_ int DiagnosticSpanSet;
 extern_ int DiagnosticCount;
 extern_ jmp_buf *RecoveryPoint;
+extern_ jmp_buf *ScannerProbe;
 extern_ int ScannerBraceDepth;

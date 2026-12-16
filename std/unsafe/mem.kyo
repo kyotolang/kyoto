@@ -1,3 +1,21 @@
+unsafe function item_bytes<T>(base: *T, index: i64) -> *u8 {
+    return __runtime_item_bytes(base, index);
+}
+
+function item_size<T>() -> i64 {
+    return __runtime_item_size<T>();
+}
+
+unsafe function memmove(dst: *u8, src: *u8, len: i64) -> *u8 {
+    if (len <= 0) { return dst; }
+    return __runtime_memmove(dst, src, len);
+}
+
+unsafe function memzero(dst: *u8, len: i64) -> *u8 {
+    if (len <= 0) { return dst; }
+    return __runtime_memzero(dst, len);
+}
+
 unsafe function memcpy(dst: *u8, src: *u8, len: i64) -> *u8 {
     i64 i = 0;
     while (i < len) {

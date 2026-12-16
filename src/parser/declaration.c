@@ -74,7 +74,7 @@ ast_node *var_declaration(void)
         if (findglob(full) >= 0)
             fatalf("duplicate variable '%s'\n", name);
         id = addglob(full, type, S_VAR, 1);
-        if (!CheckMode)
+        if (!CheckMode && !TreeMode)
             genglobsym(full);
     }
     else

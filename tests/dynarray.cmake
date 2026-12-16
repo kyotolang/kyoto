@@ -21,6 +21,22 @@ if(NOT status STREQUAL "1" OR NOT diagnostic MATCHES "dynarray index out of boun
     message(FATAL_ERROR "Expected a bounds error, got ${status}: ${diagnostic}")
 endif()
 
+foreach(index -1 1)
+    file(WRITE "${work}/remove_bounds.kyo" "import std::containers::dynarray;
+function main() -> i64 {
+    val items = dynarray::new<i64>();
+    items.append(42);
+    return items.remove(${index});
+}
+")
+    execute_process(COMMAND "${KYOTO}" build remove_bounds.kyo -o remove_bounds.exe
+        WORKING_DIRECTORY "${work}" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND "${work}/remove_bounds.exe" RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
+    if(NOT status STREQUAL "1" OR NOT diagnostic MATCHES "dynarray index out of bounds")
+        message(FATAL_ERROR "Expected a bounds error removing index ${index}, got ${status}: ${diagnostic}")
+    endif()
+endforeach()
+
 file(WRITE "${work}/legacy.kyo" "function main() { val values = array<i64>(1); }\n")
 execute_process(COMMAND "${KYOTO}" check legacy.kyo WORKING_DIRECTORY "${work}"
     RESULT_VARIABLE status OUTPUT_VARIABLE diagnostic)

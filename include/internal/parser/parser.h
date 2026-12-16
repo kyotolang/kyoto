@@ -12,6 +12,7 @@ int parse_generic_instance(int id);
 void parse_type_arguments(int *args, int count);
 ast_node *coerce_interface(ast_node *value, int expected);
 ast_node *interface_call(ast_node *receiver, const char *name, source_span span);
+ast_node *member_call(ast_node *receiver, const char *name, source_span span);
 int new_local_offset(int type);
 
 ast_node *primary(void);

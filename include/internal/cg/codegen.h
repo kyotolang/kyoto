@@ -14,7 +14,8 @@ int gen_while_ast(ast_node *n);
 
 int genAST(ast_node *n, int reg, int parent_ast_op);
 
-void genpreamble();
+void genpreamble(const char *entry);
+void gen_test_entry(const int *tests, int count);
 
 void genpostamble();
 

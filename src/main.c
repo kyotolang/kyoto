@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #include "windows_host.h"
 #else
+#include <dirent.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -42,6 +43,9 @@ static struct
 static int module_count;
 static int current_module = -1;
 static function_source generic_sources[NSYMBOLS];
+static char command_source[PATH_MAX];
+static int TestMode, TestWorker, test_count, test_functions[NSYMBOLS];
+static const char *test_names[NSYMBOLS];
 static char project_root[PATH_MAX], std_root[PATH_MAX], compiler_dir[PATH_MAX], project_name[TEXTLEN + 1];
 static ast_node *global_initializers;
 static int global_init_offset;
@@ -75,29 +79,46 @@ static void parent_dir(char *path)
         *slash = 0;
 }
 
-static void find_project(const char *source)
+static int find_project(const char *source, int diagnose)
 {
     char path[PATH_MAX], manifest[PATH_MAX], word[TEXTLEN + 1], end;
     if (!realpath(source, path))
-        fatalf("unable to find source '%s': %s\n", source, strerror(errno));
+    {
+        if (diagnose)
+            fatalf("unable to find source '%s': %s\n", source, strerror(errno));
+        return 0;
+    }
     parent_dir(path);
     for (;;)
     {
         if (snprintf(manifest, sizeof(manifest), "%s/kyoto.mod", path) >= (int)sizeof(manifest))
-            fatalf("project path too long\n");
+        {
+            if (diagnose)
+                fatalf("project path too long\n");
+            return 0;
+        }
         FILE *file = fopen(manifest, "r");
         if (file)
         {
-            if (fscanf(file, " module %512[a-zA-Z0-9_] %c", word, &end) != 2 || end != ';' ||
-                !(isalpha((unsigned char)word[0]) || word[0] == '_'))
-                fatalf("invalid kyoto.mod: expected 'module name;'\n");
+            int valid = fscanf(file, " module %512[a-zA-Z0-9_] %c", word, &end) == 2 && end == ';' &&
+                        (isalpha((unsigned char)word[0]) || word[0] == '_');
             fclose(file);
+            if (!valid)
+            {
+                if (diagnose)
+                    fatalf("invalid kyoto.mod: expected 'module name;'\n");
+                return 0;
+            }
             strcpy(project_root, path);
             strcpy(project_name, word);
-            return;
+            return 1;
         }
         if (path_root(path))
-            fatalf("no kyoto.mod found above '%s'\n", source);
+        {
+            if (diagnose)
+                fatalf("no kyoto.mod found above '%s'\n", source);
+            return 0;
+        }
         parent_dir(path);
     }
 }
@@ -112,6 +133,49 @@ static int use_stdlib(const char *root)
         return 0;
     fclose(file);
     return realpath(root, std_root) != NULL;
+}
+
+static const char *relative_to(const char *path, const char *root)
+{
+    size_t length = strlen(root);
+    if (!length || strncmp(path, root, length))
+        return NULL;
+    if (root[length - 1] == '/')
+        return path + length;
+    return path[length] == '/' ? path + length + 1 : NULL;
+}
+
+static void source_module_name(const char *path, char *name, size_t size)
+{
+    const char *relative = relative_to(path, std_root);
+    const char *module = relative ? "std" : project_name;
+    if (!relative)
+        relative = relative_to(path, project_root);
+    if (!relative)
+    {
+        const char *slash = strrchr(path, '/');
+        relative = slash ? slash + 1 : path;
+    }
+    size_t length = strlen(relative);
+    if (length >= 4 && !strcmp(relative + length - 4, ".kyo"))
+        length -= 4;
+    if (snprintf(name, size, "%s%s%.*s", module, *module ? "/" : "", (int)length, relative) >= (int)size)
+        fatalf("source module name too long\n");
+}
+
+char *function_trace_name(const char *name, const char *receiver, int pointer)
+{
+    char module[PATH_MAX + TEXTLEN + 2];
+    char trace[PATH_MAX + 3 * TEXTLEN + 10];
+    source_module_name(SourcePath, module, sizeof(module));
+    if (receiver)
+        snprintf(trace, sizeof(trace), "%s.(%s%s).%s", module, pointer ? "*" : "", receiver, name);
+    else
+        snprintf(trace, sizeof(trace), "%s.%s", module, name);
+    char *result = strdup(trace);
+    if (!result)
+        fatalf("out of memory while recording function name\n");
+    return result;
 }
 
 static void find_stdlib(void)
@@ -143,11 +207,72 @@ static void find_stdlib(void)
     }
 }
 
+struct local_context
+{
+    struct symtable *locals;
+    int first, function, offset, unsafe_depth, loop_depth, global_limit;
+    const generic_method_scope *scope;
+    const struct local_context *outer;
+};
+
+static const struct local_context *capture_scope;
+
+static struct local_context suspend_locals(void)
+{
+    struct local_context context = {
+        .first = Locls + 1, .function = Functionid, .offset = LocalOffset,
+        .unsafe_depth = UnsafeDepth, .loop_depth = LoopDepth,
+        .global_limit = GlobalSymbolLimit, .scope = set_generic_method_scope(NULL),
+        .outer = capture_scope,
+    };
+    size_t size = (NSYMBOLS - context.first) * sizeof(*Gsym);
+    if (size)
+    {
+        context.locals = malloc(size);
+        if (!context.locals)
+            fatalf("out of memory while suspending function scope\n");
+        memcpy(context.locals, Gsym + context.first, size);
+        memset(Gsym + context.first, 0, size);
+    }
+    if (Locls < GlobalSymbolLimit)
+        GlobalSymbolLimit = Locls;
+    Locls = NSYMBOLS - 1;
+    Functionid = -1;
+    LocalOffset = UnsafeDepth = LoopDepth = 0;
+    capture_scope = NULL;
+    return context;
+}
+
+static void resume_locals(struct local_context context)
+{
+    freeloclsyms();
+    if (context.locals)
+    {
+        memcpy(Gsym + context.first, context.locals, (NSYMBOLS - context.first) * sizeof(*Gsym));
+        free(context.locals);
+    }
+    Locls = context.first - 1;
+    Functionid = context.function;
+    LocalOffset = context.offset;
+    UnsafeDepth = context.unsafe_depth;
+    LoopDepth = context.loop_depth;
+    GlobalSymbolLimit = context.global_limit;
+    set_generic_method_scope(context.scope);
+    capture_scope = context.outer;
+}
+
 int resolve_name(const char *name)
 {
     int id = findlocl((char *)name);
     if (id >= 0)
         return id;
+    for (const struct local_context *scope = capture_scope; scope; scope = scope->outer)
+        for (int i = scope->first; i < NSYMBOLS; i++)
+        {
+            const char *local = scope->locals[i - scope->first].name;
+            if (local && !strcmp(local, name))
+                fatalf("anonymous function cannot capture %s on line %d; pass it as an argument\n", name, Line);
+        }
     if (ModulePrefix[0])
     {
         char full[TEXTLEN + 1];
@@ -158,10 +283,14 @@ int resolve_name(const char *name)
             return module_id;
         if (!strcmp(name, "string"))
             return findglob("std__string__string");
+        if (!strcmp(name, "stringable"))
+            return findglob("std__string__stringable");
         return -1;
     }
     if (!strcmp(name, "string"))
         return findglob("std__string__string");
+    if (!strcmp(name, "stringable"))
+        return findglob("std__string__stringable");
     return findglob((char *)name);
 }
 
@@ -218,25 +347,7 @@ static int specialize_function(int function, int receiver, const int *args, cons
     FILE *caller_input = Infile;
     char caller_text[TEXTLEN + 1];
     strcpy(caller_text, Text);
-    int caller_function = Functionid, caller_offset = LocalOffset, caller_locals = Locls;
-    int caller_unsafe = UnsafeDepth, caller_loop = LoopDepth;
-    int caller_global_limit = GlobalSymbolLimit;
-    int local_count = NSYMBOLS - 1 - caller_locals;
-    size_t locals_size = (size_t)local_count * sizeof(*Gsym);
-    struct symtable *locals = local_count ? malloc(locals_size) : NULL;
-    if (local_count)
-    {
-        if (!locals)
-            fatalf("out of memory while specializing function\n");
-        memcpy(locals, Gsym + caller_locals + 1, locals_size);
-        memset(Gsym + caller_locals + 1, 0, locals_size);
-    }
-    Locls = NSYMBOLS - 1;
-    if (caller_locals < GlobalSymbolLimit)
-        GlobalSymbolLimit = caller_locals;
-    Functionid = -1;
-    LocalOffset = UnsafeDepth = LoopDepth = 0;
-    const generic_method_scope *caller_scope = set_generic_method_scope(NULL);
+    struct local_context context = suspend_locals();
     function_source source = generic_sources[function];
     source_model_mark model_before = source_model_save();
     int globals_before = Globs, diagnostics_before = DiagnosticCount;
@@ -247,33 +358,21 @@ static int specialize_function(int function, int receiver, const int *args, cons
     if (!setjmp(recovery))
     {
         restore_function_source(source, modules[source.module].generic_input);
-        ast_node *tree = function_declaration(receiver, args, name);
+        ast_node *tree = function_declaration(receiver, args, name, FUNCTION_COMPLETE);
         if (DiagnosticCount == diagnostics_before)
         {
-            if (!CheckMode && (receiver < 0 || !has_type_parameter(TYPE_STRUCT_BASE + receiver)))
+            if (!CheckMode && !TreeMode && (receiver < 0 || !has_type_parameter(TYPE_STRUCT_BASE + receiver)))
                 genAST(tree, NOREG, 0);
             result = tree->v.id;
         }
     }
     RecoveryPoint = previous;
-    freeloclsyms();
     if (result < 0)
         rollback_globals(globals_before);
     source_model_restore(model_before);
     restore_function_source(caller, caller_input);
     strcpy(Text, caller_text);
-    set_generic_method_scope(caller_scope);
-    Locls = caller_locals;
-    GlobalSymbolLimit = caller_global_limit;
-    Functionid = caller_function;
-    LocalOffset = caller_offset;
-    UnsafeDepth = caller_unsafe;
-    LoopDepth = caller_loop;
-    if (local_count)
-    {
-        memcpy(Gsym + caller_locals + 1, locals, locals_size);
-        free(locals);
-    }
+    resume_locals(context);
     if (result < 0)
     {
         if (previous)
@@ -281,6 +380,45 @@ static int specialize_function(int function, int receiver, const int *args, cons
         exit(1);
     }
     return result;
+}
+
+ast_node *anonymous_function(void)
+{
+    struct local_context context = suspend_locals();
+    capture_scope = &context;
+    set_generic_method_scope(context.scope);
+    int dependent = 0;
+    if (context.scope)
+        for (int i = 0; i < context.scope->count; i++)
+            dependent |= has_type_parameter(context.scope->types[i]);
+
+    int globals_before = Globs;
+    source_model_mark model_before = source_model_save();
+    jmp_buf recovery;
+    jmp_buf *previous = RecoveryPoint;
+    ast_node *volatile reference = NULL;
+    RecoveryPoint = &recovery;
+    if (!setjmp(recovery))
+    {
+        ast_node *tree = function_declaration(-1, NULL, NULL, FUNCTION_LITERAL);
+        int id = tree->v.id;
+        if (!CheckMode && !TreeMode && !dependent)
+            genAST(tree, NOREG, 0);
+        reference = make_typed_leaf(A_FUNREF, id,
+                                    function_type(Gsym[id].param_types, Gsym[id].nparams, Gsym[id].type, 0));
+        reference->span = tree->span;
+    }
+    RecoveryPoint = previous;
+    resume_locals(context);
+    if (!reference)
+    {
+        rollback_globals(globals_before);
+        source_model_restore(model_before);
+        if (previous)
+            longjmp(*previous, 1);
+        exit(1);
+    }
+    return reference;
 }
 
 int specialize_generic_method(int method, int receiver)
@@ -307,43 +445,115 @@ int specialize_generic_function(int function, const int *args)
     return specialize_function(function, -1, args, name);
 }
 
-static void compile_declaration(void)
+static int is_test_name(const char *name)
 {
+    size_t length = strlen(name);
+    return length >= 5 && !strcmp(name + length - 5, "_Test");
+}
+
+static void collect_test(int id)
+{
+    const struct symtable *function = &Gsym[id];
+    const char *name = function->method_name ? function->method_name : function->name;
+    if (!function->method_name && ModulePrefix[0])
+        name += strlen(ModulePrefix) + 2;
+    if (!is_test_name(name))
+        return;
+    if (function->generic_template || function->nparams != (function->method_owner != 0) ||
+        (function->type != TYPE_VOID && function->type != TYPE_BOOL && function->type != TYPE_I64))
+        fatalf("test %s must be concrete, take no arguments, and return void, bool, or i64\n", name);
+    test_names[id] = name;
+    test_functions[test_count++] = id;
+}
+
+enum { DEFERRED_GLOBAL = -3, NO_BODY = -4 };
+
+static int is_function_declaration(void)
+{
+    return Token.token == T_FUNCTION || Token.token == T_UNSAFE || Token.token == T_PRIVATE;
+}
+
+static int compile_declaration(int declaration)
+{
+    int dump = TreeMode && !strcmp(SourcePath, command_source);
+    int id = Globs;
+    if (declaration == FUNCTION_SIGNATURE && is_function_declaration())
+    {
+        ast_node *signature = function_declaration(-1, NULL, NULL, FUNCTION_SIGNATURE);
+        if (Token.token != T_LBRACE)
+            fatalf("{ expected on line %d\n", Line);
+        int depth = ScannerBraceDepth;
+        while (Token.token != T_EOF && ScannerBraceDepth >= depth)
+            scan(&Token);
+        if (Token.token == T_RBRACE)
+            scan(&Token);
+        freeloclsyms();
+        Functionid = -1;
+        id = signature->v.id;
+        free(signature);
+        return id;
+    }
     if (Token.token == T_STRUCT)
     {
         struct_declaration();
-        return;
+        if (dump)
+            dump_declaration(id, "Struct");
+        return NO_BODY;
     }
     if (Token.token == T_ENUM)
     {
         enum_declaration();
-        return;
+        if (dump)
+            dump_declaration(id, "Enum");
+        return NO_BODY;
     }
     if (Token.token == T_UNION)
     {
         union_declaration();
-        return;
+        if (dump)
+            dump_declaration(id, "Union");
+        return NO_BODY;
     }
     if (Token.token == T_INTERFACE)
     {
         interface_declaration();
-        return;
+        if (dump)
+            dump_declaration(id, "Interface");
+        return NO_BODY;
     }
-    if (Token.token != T_FUNCTION && Token.token != T_UNSAFE && Token.token != T_PRIVATE)
+    if (declaration == FUNCTION_SIGNATURE)
+    {
+        while (Token.token != T_EOF && (Token.token != T_SEMI || ScannerBraceDepth))
+            scan(&Token);
+        if (Token.token == T_SEMI)
+            scan(&Token);
+        return DEFERRED_GLOBAL;
+    }
+    if (declaration == DEFERRED_GLOBAL)
     {
         LocalOffset = global_init_offset;
         ast_node *initializer = var_declaration();
         global_init_offset = LocalOffset;
         LocalOffset = 0;
+        if (dump)
+        {
+            dump_declaration(Globs - 1, "Global");
+            dump_ast(initializer, 2);
+        }
         if (initializer)
             global_initializers = global_initializers ? make_node(A_GLUE, global_initializers, NULL, initializer, 0) : initializer;
-        return;
+        return NO_BODY;
     }
-    ast_node *tree = function_declaration(-1, NULL, NULL);
-    if (!CheckMode && !Gsym[tree->v.id].generic_template)
+    ast_node *tree = function_declaration(-1, NULL, NULL, declaration);
+    if (dump)
+        dump_ast(tree, 1);
+    if (TestMode && !strcmp(SourcePath, command_source))
+        collect_test(tree->v.id);
+    if (!CheckMode && !TreeMode && !Gsym[tree->v.id].generic_template)
         genAST(tree, NOREG, 0);
     freeloclsyms();
     Functionid = -1;
+    return NO_BODY;
 }
 
 static int declaration_start(int kind)
@@ -352,13 +562,10 @@ static int declaration_start(int kind)
            kind == T_VAR || kind == T_VAL;
 }
 
-static void checked_declaration(void)
+static int checked_declaration(int declaration)
 {
     if (!CheckMode)
-    {
-        compile_declaration();
-        return;
-    }
+        return compile_declaration(declaration);
     int globals_before = Globs, offset_before = global_init_offset;
     source_model_mark model_before = source_model_save();
     size_t start = Token.span.start.offset;
@@ -370,9 +577,9 @@ static void checked_declaration(void)
         recovering = 1;
     if (!recovering)
     {
-        compile_declaration();
+        int result = compile_declaration(declaration);
         RecoveryPoint = previous;
-        return;
+        return result;
     }
     rollback_globals(globals_before);
     end_generic_struct();
@@ -383,7 +590,7 @@ static void checked_declaration(void)
     UnsafeDepth = 0;
     LoopDepth = 0;
     global_init_offset = offset_before;
-    while (Token.token != T_EOF)
+    while (declaration == FUNCTION_SIGNATURE && Token.token != T_EOF)
     {
         if (ScannerBraceDepth == 0)
         {
@@ -398,6 +605,7 @@ static void checked_declaration(void)
         scan(&Token);
     }
     RecoveryPoint = previous;
+    return NO_BODY;
 }
 
 void compile_source(const char *path, const char *module)
@@ -502,6 +710,8 @@ void compile_source(const char *path, const char *module)
         }
         match_semi();
         declare_import(alias, prefix, (source_span){import_start, ScannerPreviousEnd});
+        if (TreeMode && !strcmp(SourcePath, command_source))
+            printf("  Import %s as %s @%d:%d\n", file, alias, import_start.line, import_start.column);
         for (struct module_alias *entry = modules[slot].aliases; entry; entry = entry->next)
             if (!strcmp(entry->name, alias))
                 fatalf("duplicate import alias %s\n", alias);
@@ -547,10 +757,38 @@ void compile_source(const char *path, const char *module)
         strcpy(Text, text);
         strcpy(ModulePrefix, module);
     }
+    struct pending_declaration
+    {
+        function_source source;
+        char text[TEXTLEN + 1];
+        int declaration;
+    };
+    struct pending_declaration *pending = NULL;
+    size_t count = 0, capacity = 0;
     while (Token.token != T_EOF)
     {
-        checked_declaration();
+        struct pending_declaration next = { .source = save_function_source() };
+        strcpy(next.text, Text);
+        next.declaration = checked_declaration(FUNCTION_SIGNATURE);
+        if (next.declaration == NO_BODY)
+            continue;
+        if (count == capacity)
+        {
+            capacity = capacity ? capacity * 2 : 16;
+            struct pending_declaration *items = realloc(pending, capacity * sizeof(*items));
+            if (!items)
+                fatalf("out of memory while recording declarations\n");
+            pending = items;
+        }
+        pending[count++] = next;
     }
+    for (size_t i = 0; i < count; i++)
+    {
+        restore_function_source(pending[i].source, Infile);
+        strcpy(Text, pending[i].text);
+        checked_declaration(pending[i].declaration);
+    }
+    free(pending);
     if (Infile != source_override_input && Infile != modules[slot].generic_input)
         fclose(Infile);
     modules[slot].state = 2;
@@ -566,13 +804,13 @@ void compile_source(const char *path, const char *module)
 static void compile_files(char **files, int count, char *assembly)
 {
     init();
-    find_project(files[0]);
+    find_project(files[0], 1);
     find_stdlib();
-    if (!CheckMode)
+    if (!CheckMode && !TreeMode)
     {
         if ((Outfile = fopen(assembly, "w")) == NULL)
             fatalf("unable to create '%s': %s\n", assembly, strerror(errno));
-        genpreamble();
+        genpreamble(TestMode ? "__kyoto_test_entry" : "main");
     }
     char standard_string[PATH_MAX];
     if (snprintf(standard_string, sizeof(standard_string), "%s/string.kyo", std_root) >= (int)sizeof(standard_string))
@@ -607,9 +845,15 @@ static void compile_files(char **files, int count, char *assembly)
         }
         compile_source(path, prefix);
     }
-    if (!CheckMode)
+    if (!CheckMode && !TreeMode)
     {
-        cgfuncpreamble("__kyoto_init_globals", global_init_offset);
+        if (TestMode)
+        {
+            if (!test_count)
+                fatalf("no _Test functions or methods in %s\n", files[0]);
+            gen_test_entry(test_functions, test_count);
+        }
+        cgfuncpreamble("__kyoto_init_globals", global_init_offset, "__kyoto_init_globals");
         genAST(global_initializers, NOREG, 0);
         cgfuncpostamble(TYPE_VOID);
         genpostamble();
@@ -630,17 +874,22 @@ static int safe_output_name(char *name)
 }
 #endif
 
-static void run_build_tool(char *const args[])
+#ifndef _WIN32
+static int host_spawn(char *const args[], FILE *capture)
 {
-#ifdef _WIN32
-    if (host_run(args) != 0)
-        fatalf("%s failed\n", args[0]);
-#else
     pid_t child = fork();
     if (child < 0)
         fatalf("cannot start %s: %s\n", args[0], strerror(errno));
     if (child == 0)
     {
+        if (capture && (dup2(fileno(capture), STDOUT_FILENO) < 0 ||
+                        dup2(fileno(capture), STDERR_FILENO) < 0))
+        {
+            dprintf(fileno(capture), "cannot redirect test output: %s\n", strerror(errno));
+            _exit(127);
+        }
+        if (capture && fileno(capture) > STDERR_FILENO)
+            close(fileno(capture));
         execvp(args[0], args);
         fprintf(stderr, "cannot run %s: %s\n", args[0], strerror(errno));
         _exit(127);
@@ -650,10 +899,43 @@ static void run_build_tool(char *const args[])
     do
         result = waitpid(child, &status, 0);
     while (result < 0 && errno == EINTR);
-    if (result < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
-        fatalf("%s failed\n", args[0]);
-#endif
+    if (result < 0)
+        fatalf("cannot wait for %s: %s\n", args[0], strerror(errno));
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
+
+static int host_run(char *const args[])
+{
+    return host_spawn(args, NULL);
+}
+
+static int host_run_captured(char *const args[], FILE *capture)
+{
+    return host_spawn(args, capture);
+}
+#endif
+
+static void run_build_tool(char *const args[])
+{
+    if (host_run(args) != 0)
+        fatalf("%s failed\n", args[0]);
+}
+
+#ifdef _WIN32
+static char build_directory[PATH_MAX];
+static void cleanup_build_directory(void)
+{
+    if (!build_directory[0])
+        return;
+    char file[PATH_MAX + sizeof("/program.obj")];
+    snprintf(file, sizeof(file), "%s/program.s", build_directory);
+    remove(file);
+    snprintf(file, sizeof(file), "%s/program.obj", build_directory);
+    remove(file);
+    host_remove_dir(build_directory);
+    build_directory[0] = 0;
+}
+#endif
 
 static void build(char **sources, int source_count, char *output)
 {
@@ -665,10 +947,10 @@ static void build(char **sources, int source_count, char *output)
     )
         fatalf("unsafe output name '%s'\n", output);
 #ifdef _WIN32
-    char temporary[PATH_MAX];
-    host_temp_dir(temporary);
-    if (snprintf(assembly, sizeof(assembly), "%s/program.s", temporary) >= (int)sizeof(assembly) ||
-        snprintf(object, sizeof(object), "%s/program.obj", temporary) >= (int)sizeof(object))
+    host_temp_dir(build_directory);
+    atexit(cleanup_build_directory);
+    if (snprintf(assembly, sizeof(assembly), "%s/program.s", build_directory) >= (int)sizeof(assembly) ||
+        snprintf(object, sizeof(object), "%s/program.obj", build_directory) >= (int)sizeof(object))
 #else
     if (snprintf(assembly, sizeof(assembly), "%s.s", output) >= (int)sizeof(assembly) ||
         snprintf(object, sizeof(object), "%s.o", output) >= (int)sizeof(object))
@@ -716,10 +998,11 @@ static void build(char **sources, int source_count, char *output)
         run_build_tool((char *[]){"as", assembly, "-o", object, NULL});
         run_build_tool((char *[]){"ld", "--gc-sections", "-e", "_start", object, runtime, "-o", output, NULL});
     }
+#ifdef _WIN32
+    cleanup_build_directory();
+#else
     remove(assembly);
     remove(object);
-#ifdef _WIN32
-    host_remove_dir(temporary);
 #endif
 }
 
@@ -758,10 +1041,352 @@ static int positive_number(const char *text_value)
     return *text_value && !*end && value > 0 && value <= INT_MAX ? (int)value : 0;
 }
 
+static char run_directory[PATH_MAX], run_program[PATH_MAX], test_output_path[PATH_MAX];
+
+static void cleanup_run_directory(void)
+{
+    if (test_output_path[0])
+        remove(test_output_path);
+    if (run_program[0])
+    {
+        remove(run_program);
+#ifndef _WIN32
+        char temporary[PATH_MAX + 3];
+        snprintf(temporary, sizeof(temporary), "%s.s", run_program);
+        remove(temporary);
+        snprintf(temporary, sizeof(temporary), "%s.o", run_program);
+        remove(temporary);
+#endif
+    }
+#ifdef _WIN32
+    host_remove_dir(run_directory);
+#else
+    rmdir(run_directory);
+#endif
+}
+
+static void print_test_summary(const char *source, int failed)
+{
+    char module[PATH_MAX + TEXTLEN + 2];
+    source_module_name(source, module, sizeof(module));
+    printf("%s%s\n", failed ? "FAIL     " : "ok        ", module);
+}
+
+static void print_captured_output(int status)
+{
+    FILE *output = fopen(test_output_path, "rb");
+    if (!output)
+        fatalf("cannot read test output: %s\n", strerror(errno));
+    char buffer[4096];
+    size_t count;
+    int last = EOF;
+    while ((count = fread(buffer, 1, sizeof(buffer), output)) != 0)
+    {
+        fwrite(buffer, 1, count, stdout);
+        last = (unsigned char)buffer[count - 1];
+    }
+    if (ferror(output))
+        fatalf("cannot read complete test output: %s\n", strerror(errno));
+    fclose(output);
+    if (last == EOF)
+        printf("process exited with status %d\n", status);
+    else if (last != '\n')
+        putchar('\n');
+}
+
+static void init_run_directory(void)
+{
+#ifdef _WIN32
+    host_temp_dir(run_directory);
+#else
+    strcpy(run_directory, "/tmp/kyoto-run-XXXXXX");
+    if (!mkdtemp(run_directory))
+        fatalf("cannot create temporary directory: %s\n", strerror(errno));
+#endif
+    atexit(cleanup_run_directory);
+}
+
+static void init_test_output(void)
+{
+    if (snprintf(test_output_path, sizeof(test_output_path), "%s/test.log", run_directory) >= (int)sizeof(test_output_path))
+    {
+        test_output_path[0] = 0;
+        fatalf("temporary test output path too long\n");
+    }
+}
+
+static int run_captured(char *const args[])
+{
+    FILE *capture = fopen(test_output_path, "wb");
+    if (!capture)
+        fatalf("cannot open test output: %s\n", strerror(errno));
+    int status = host_run_captured(args, capture);
+    fclose(capture);
+    return status;
+}
+
+static int run_file(char **source)
+{
+    init_run_directory();
+    if (snprintf(run_program, sizeof(run_program), "%s/program%s", run_directory, WindowsTarget ? ".exe" : "") >= (int)sizeof(run_program))
+    {
+        run_program[0] = 0;
+        fatalf("temporary executable path too long\n");
+    }
+    build(source, 1, run_program);
+    if (!TestMode)
+        return host_run((char *[]){run_program, NULL}) != 0;
+
+    init_test_output();
+    int failed = 0;
+    for (int i = 0; i < test_count; i++)
+    {
+        char index[16];
+        snprintf(index, sizeof(index), "%d", i + 1);
+        int status = run_captured((char *[]){run_program, index, NULL});
+        if (status)
+        {
+            if (!failed && !TestWorker)
+                print_test_summary(command_source, 1);
+            failed = 1;
+            printf("--- FAIL: %s:\n", test_names[test_functions[i]]);
+            print_captured_output(status);
+            fflush(stdout);
+        }
+    }
+    if (!failed && !TestWorker)
+        print_test_summary(command_source, 0);
+    return failed;
+}
+
+static void scan_for_test(void)
+{
+    jmp_buf recovery;
+    ScannerProbe = &recovery;
+    // The regular compile reports lexer errors for files containing tests.
+    setjmp(recovery);
+    scan(&Token);
+    ScannerProbe = NULL;
+}
+
+static int file_contains_tests(const char *path)
+{
+    Infile = fopen(path, "r");
+    if (!Infile)
+        fatalf("unable to read %s: %s\n", path, strerror(errno));
+    scanner_reset();
+    int found = 0;
+    for (scan_for_test(); Token.token != T_EOF; scan_for_test())
+    {
+        if (ScannerBraceDepth || Token.token != T_FUNCTION)
+            continue;
+        scan_for_test();
+        if (Token.token == T_LPAREN)
+        {
+            int depth = 1;
+            while (depth && Token.token != T_EOF)
+            {
+                scan_for_test();
+                if (Token.token == T_LPAREN)
+                    depth++;
+                else if (Token.token == T_RPAREN)
+                    depth--;
+            }
+            scan_for_test();
+        }
+        if (Token.token == T_IDENT && is_test_name(Text))
+        {
+            found = 1;
+            break;
+        }
+    }
+    fclose(Infile);
+    Infile = NULL;
+    return found;
+}
+
+struct test_files
+{
+    char **paths;
+    size_t count, capacity;
+};
+
+static void add_test_file(struct test_files *files, const char *path)
+{
+    size_t length = strlen(path);
+    if (length < 4 || strcmp(path + length - 4, ".kyo") || !file_contains_tests(path))
+        return;
+    if (files->count == files->capacity)
+    {
+        size_t capacity = files->capacity ? files->capacity * 2 : 16;
+        char **paths = realloc(files->paths, capacity * sizeof(*paths));
+        if (!paths)
+            fatalf("out of memory while discovering tests\n");
+        files->paths = paths;
+        files->capacity = capacity;
+    }
+    char *copy = strdup(path);
+    if (!copy)
+        fatalf("out of memory while recording a test file\n");
+    files->paths[files->count++] = copy;
+}
+
+static int skip_directory(const char *name)
+{
+    return name[0] == '.' || !strcmp(name, "build") || !strncmp(name, "build-", 6) ||
+           !strcmp(name, "testdata");
+}
+
+static void collect_test_files(const char *directory, struct test_files *files)
+{
+#ifdef _WIN32
+    char pattern[PATH_MAX];
+    if (snprintf(pattern, sizeof(pattern), "%s/*", directory) >= (int)sizeof(pattern))
+        fatalf("test directory path too long\n");
+    wchar_t *wide = wide_string(pattern);
+    WIN32_FIND_DATAW entry;
+    HANDLE search = FindFirstFileW(wide, &entry);
+    free(wide);
+    if (search == INVALID_HANDLE_VALUE)
+    {
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND)
+            return;
+        fatalf("cannot read directory %s: Windows error %lu\n", directory, error);
+    }
+    do
+    {
+        char name[PATH_MAX], path[PATH_MAX];
+        if (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            continue;
+        if (!utf8_string(entry.cFileName, name, sizeof(name)))
+            fatalf("cannot read a filename in %s\n", directory);
+        if (name[0] == '.')
+            continue;
+        if (snprintf(path, sizeof(path), "%s/%s", directory, name) >= (int)sizeof(path))
+            fatalf("test source path too long\n");
+        if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        {
+            if (!skip_directory(name))
+                collect_test_files(path, files);
+        }
+        else
+            add_test_file(files, path);
+    } while (FindNextFileW(search, &entry));
+    DWORD error = GetLastError();
+    FindClose(search);
+    if (error != ERROR_NO_MORE_FILES)
+        fatalf("cannot finish reading %s: Windows error %lu\n", directory, error);
+#else
+    DIR *stream = opendir(directory);
+    if (!stream)
+        fatalf("cannot read directory %s: %s\n", directory, strerror(errno));
+    for (;;)
+    {
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry)
+        {
+            if (errno)
+                fatalf("cannot finish reading %s: %s\n", directory, strerror(errno));
+            break;
+        }
+        if (entry->d_name[0] == '.')
+            continue;
+        char path[PATH_MAX];
+        if (snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name) >= (int)sizeof(path))
+            fatalf("test source path too long\n");
+        struct stat info;
+        if (lstat(path, &info) != 0)
+            fatalf("cannot inspect %s: %s\n", path, strerror(errno));
+        if (S_ISDIR(info.st_mode) && !skip_directory(entry->d_name))
+            collect_test_files(path, files);
+        else if (S_ISREG(info.st_mode))
+            add_test_file(files, path);
+    }
+    closedir(stream);
+#endif
+}
+
+static int compare_test_paths(const void *left, const void *right)
+{
+    return strcmp(*(char *const *)left, *(char *const *)right);
+}
+
+static int recursive_test_pattern(const char *pattern)
+{
+    size_t length = strlen(pattern);
+    return length >= 4 && (!strcmp(pattern + length - 4, "/...") ||
+                           !strcmp(pattern + length - 4, "\\..."));
+}
+
+static int is_test_directory(const char *argument, char *path)
+{
+    int recursive = recursive_test_pattern(argument);
+    if (recursive)
+    {
+        char directory[PATH_MAX];
+        size_t length = strlen(argument) - 3;
+        if (length >= sizeof(directory))
+            fatalf("test directory path too long\n");
+        memcpy(directory, argument, length);
+        directory[length] = '\0';
+        if (!realpath(directory, path))
+            fatalf("cannot locate test directory %s: %s\n", directory, strerror(errno));
+    }
+    else if (!realpath(argument, path))
+        fatalf("unable to find source '%s': %s\n", argument, strerror(errno));
+
+#ifdef _WIN32
+    wchar_t *wide = wide_string(path);
+    DWORD attributes = GetFileAttributesW(wide);
+    free(wide);
+    int directory = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat info;
+    int directory = stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+#endif
+    if (recursive && !directory)
+        fatalf("expected a test directory in '%s'\n", argument);
+    return directory;
+}
+
+static int run_project_tests(char *compiler, const char *directory)
+{
+    struct test_files files = {0};
+    collect_test_files(directory, &files);
+    if (!files.count)
+        return 0;
+    qsort(files.paths, files.count, sizeof(*files.paths), compare_test_paths);
+    init_run_directory();
+    init_test_output();
+    int failed = 0;
+    for (size_t i = 0; i < files.count; i++)
+    {
+        char *source = files.paths[i];
+        if (!find_project(source, 0))
+        {
+            strcpy(project_root, directory);
+            project_name[0] = '\0';
+        }
+        int status = run_captured((char *[]){compiler, "test", "--module-worker", source, NULL});
+        print_test_summary(source, status != 0);
+        if (status)
+        {
+            print_captured_output(status);
+            failed = 1;
+        }
+        fflush(stdout);
+        free(source);
+    }
+    free(files.paths);
+    return failed;
+}
+
 static int kyoto_main(int argc, char **argv)
 {
     if (argc < 2)
-        fatalf("usage: %s build <file.kyo> [-o output] | run <file.kyo>\n", argv[0]);
+        fatalf("usage: %s build <file.kyo> [-o output] | run|tree|test <file.kyo>\n", argv[0]);
     int symbols_mode = !strcmp(argv[1], "symbols");
     int query_mode = !strcmp(argv[1], "query");
     if (!strcmp(argv[1], "check") || symbols_mode || query_mode)
@@ -775,6 +1400,39 @@ static int kyoto_main(int argc, char **argv)
 #endif
         fatalf("cannot locate compiler executable\n");
     parent_dir(compiler_dir);
+
+    TreeMode = !strcmp(argv[1], "tree");
+    TestMode = !strcmp(argv[1], "test");
+    if (TreeMode || TestMode)
+    {
+        TestWorker = TestMode && argc == 4 && !strcmp(argv[2], "--module-worker");
+        if (argc != 3 && !TestWorker)
+            fatalf("usage: %s %s %s\n", argv[0], argv[1],
+                   TestMode ? "<file.kyo | directory | directory/...>" : "<file.kyo>");
+        char **source = &argv[TestWorker ? 3 : 2];
+        if (TestMode && !TestWorker)
+        {
+            if (!is_test_directory(*source, command_source))
+                return run_file(source);
+            char compiler[PATH_MAX];
+#ifdef _WIN32
+            if (!executable_path(compiler))
+#else
+            if (!realpath("/proc/self/exe", compiler))
+#endif
+                fatalf("cannot locate compiler executable\n");
+            return run_project_tests(compiler, command_source);
+        }
+        if (!realpath(*source, command_source))
+            fatalf("unable to find source '%s': %s\n", *source, strerror(errno));
+        if (TestMode)
+            return run_file(source);
+        fputs("Module ", stdout);
+        json_string(command_source);
+        putchar('\n');
+        compile_files(source, 1, NULL);
+        return 0;
+    }
 
     if (!strcmp(argv[1], "lsp"))
     {
@@ -912,21 +1570,7 @@ static int kyoto_main(int argc, char **argv)
     {
         if (argc != 3)
             fatalf("usage: %s run <file.kyo>\n", argv[0]);
-#ifdef _WIN32
-        char temporary[PATH_MAX], program[PATH_MAX];
-        host_temp_dir(temporary);
-        if (snprintf(program, sizeof(program), "%s/run.exe", temporary) >= (int)sizeof(program))
-            fatalf("temporary executable path too long\n");
-        build(&argv[2], 1, program);
-        int status = host_run((char *[]){program, NULL});
-        remove(program);
-        host_remove_dir(temporary);
-#else
-        build(&argv[2], 1, ".kyoto-run");
-        int status = system("./.kyoto-run");
-        remove(".kyoto-run");
-#endif
-        return status != 0;
+        return run_file(&argv[2]);
     }
 
     compile_files(&argv[1], argc - 1, "out.s");

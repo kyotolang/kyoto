@@ -168,10 +168,17 @@ const char *type_name(int type)
     }
 }
 
+int is_stringable(int type)
+{
+    return is_interface(type) && !strcmp(Gsym[type - TYPE_INTERFACE_BASE].name, "std__string__stringable");
+}
+
 int type_compatible(int expected, int actual)
 {
     if (expected == actual)
         return 1;
+    if (is_stringable(expected))
+        return actual != TYPE_VOID;
     if (actual == TYPE_NULL)
         return is_pointer(expected) || is_function_type(expected) || is_interface(expected);
     if (is_interface(expected))

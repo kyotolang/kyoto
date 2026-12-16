@@ -23,6 +23,12 @@ function main() -> i64 {
     var byte: u8 = 256;
     if (byte != 0) { return 6; }
     if (narrow() != 0 - 2147483648) { return 7; }
+    var count = 0;
+    for (i64 i in 0..5) { count = count + 1; }
+    if (count != 5) { return 8; }
+    for (i64 i in 5..0 step 2) { count = count + i; }
+    if (count != 14) { return 9; }
+    for (i64 i in 5..5) { return 10; }
     return 0;
 }
 EOF

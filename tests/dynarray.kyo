@@ -1,4 +1,5 @@
 import std::containers::dynarray;
+import std::unsafe::mem;
 
 struct pair { left: i64; right: i64; }
 enum state { idle, busy }
@@ -26,11 +27,17 @@ function main() -> i64 {
     array.set(0, pair{ left: 7, right: 8 });
     if (array.length() != 3 || first.left != 1 || first.right != 2) { return 2; }
     if (array.get(0).right != 8 || array.get(1).left != 3 || array.get(2).right != 6) { return 3; }
+    if (array.remove(1) != 2 || array.get(0).right != 8 || array.get(1).right != 6) { return 9; }
+    if (array.remove(0) != 1 || array.get(0).left != 5) { return 10; }
+    if (array.remove(0) != 0 || array.length() != 0) { return 11; }
+    array.append(pair{ left: 9, right: 10 });
+    if (array.get(0).right != 10) { return 12; }
 
     val flags = dynarray::new<bool>();
     flags.append(false);
     flags.append(true);
     if (flags.get(0) || !repeat<bool>(flags.get(1), 2)) { return 4; }
+    if (flags.remove(0) != 1 || !flags.get(0)) { return 14; }
 
     val references = dynarray::new<*pair>();
     var reference = &pair{ left: 10, right: 11 };
@@ -59,6 +66,28 @@ function main() -> i64 {
             (*callback_pointer)(21) != 42) { return 6; }
         **nested = pair{ left: 15, right: 16 };
         if (references.get(0).right != 16) { return 8; }
+    }
+    if (references.remove(129) != 129 || references.get(128).right != 127) { return 13; }
+    unsafe {
+        val bytes = alloc(5);
+        bytes[0] = 1;
+        bytes[1] = 2;
+        bytes[2] = 3;
+        bytes[3] = 4;
+        val shifted = bytes + 1;
+        val moved = mem::memmove(shifted, bytes, 4);
+        if (moved != shifted) { return 15; }
+        if (bytes[1] != 1) { return 16; }
+        if (bytes[2] != 2) { return 16; }
+        if (bytes[3] != 3) { return 16; }
+        if (bytes[4] != 4) { return 16; }
+        mem::memmove(bytes, bytes + 1, 4);
+        mem::memzero(bytes + 3, 2);
+        if (bytes[0] != 1) { return 17; }
+        if (bytes[1] != 2) { return 17; }
+        if (bytes[2] != 3) { return 17; }
+        if (bytes[3] != 0) { return 17; }
+        if (bytes[4] != 0) { return 17; }
     }
     return 0;
 }

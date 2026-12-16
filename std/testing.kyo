@@ -1,0 +1,23 @@
+import std::string;
+
+function fail(message: string) {
+    panic(message);
+}
+
+function assert(condition: bool, message: string) {
+    if (!condition) {
+        fail(message);
+    }
+}
+
+function assert_eq_i64(expected: i64, actual: i64) {
+    assert_eq<i64>(expected, actual);
+}
+
+function assert_eq<T>(want: T, got: T) {
+    if (want != got) {
+        val expected = string::concat("expected ", want.toString());
+        val actual = string::concat(", got ", got.toString());
+        fail(string::concat(expected, actual));
+    }
+}

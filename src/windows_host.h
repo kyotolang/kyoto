@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <process.h>
+#include <stdio.h>
 #include <wchar.h>
 #include <internal/util/util.h>
 
@@ -162,6 +163,63 @@ static int host_run(char *const args[])
         free(quoted[i]);
     free(program);
     return (int)code;
+}
+
+static int host_run_captured(char *const args[], FILE *capture)
+{
+    HANDLE output, self = GetCurrentProcess();
+    if (!DuplicateHandle(self, (HANDLE)_get_osfhandle(_fileno(capture)), self,
+                         &output, 0, TRUE, DUPLICATE_SAME_ACCESS))
+        fatalf("cannot prepare test output: Windows error %lu\n", GetLastError());
+
+    int count = 0;
+    while (args[count])
+        count++;
+    wchar_t *quoted[count];
+    size_t length = 0;
+    for (int i = 0; i < count; i++)
+    {
+        quoted[i] = quoted_argument(args[i]);
+        length += wcslen(quoted[i]) + 1;
+    }
+    wchar_t *application = wide_string(args[0]);
+    wchar_t *command = malloc(length * sizeof(*command));
+    if (!command)
+        fatalf("cannot allocate the test command line\n");
+    wchar_t *tail = command;
+    for (int i = 0; i < count; i++)
+    {
+        size_t size = wcslen(quoted[i]);
+        wmemcpy(tail, quoted[i], size);
+        tail += size;
+        *tail++ = i + 1 == count ? L'\0' : L' ';
+        free(quoted[i]);
+    }
+    STARTUPINFOW startup = {0};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = startup.hStdError = output;
+    PROCESS_INFORMATION process;
+    BOOL started = CreateProcessW(application, command, NULL, NULL, TRUE, 0,
+                                  NULL, NULL, &startup, &process);
+    DWORD error = started ? 0 : GetLastError();
+    free(command);
+    free(application);
+    CloseHandle(output);
+    if (!started)
+        fatalf("cannot start test executable: Windows error %lu\n", error);
+    CloseHandle(process.hThread);
+    DWORD status = 0;
+    if (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(process.hProcess, &status))
+    {
+        error = GetLastError();
+        CloseHandle(process.hProcess);
+        fatalf("cannot read test exit status: Windows error %lu\n", error);
+    }
+    CloseHandle(process.hProcess);
+    return (int)status;
 }
 
 #define fopen host_fopen

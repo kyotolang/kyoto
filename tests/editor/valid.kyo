@@ -20,7 +20,7 @@ function main() -> i64 {
         memory::memset(data, 65, 1);
         result = first(data);
     }
-    for (i64 i in 0..0) {
+    for (i64 i in 0..1) {
         result = result + i;
     }
     while (result < 65) {

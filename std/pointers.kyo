@@ -1,0 +1,43 @@
+import std::string;
+
+function getI64(value: *i64) -> i64 {
+    if (value == null) {
+        return 0;
+    }
+
+    var unreferenced: i64 = 0;
+
+    unsafe {
+        unreferenced = *value;
+    } 
+
+    return unreferenced;
+}
+
+function toI64OrNull(value: i64) -> *i64 {
+    if (value == 0) {
+        return null;
+    }
+
+    var referenced: *i64 = null;
+
+    unsafe {
+        referenced = &value;
+    }
+
+    return referenced;
+}
+
+function toStringOrNull(value: string) -> *string {
+    if (string::equals(value, "")) {
+        return null;
+    }
+
+    var referenced: *string = null;
+
+    unsafe {
+        referenced = &value;
+    }
+
+    return referenced;
+}

@@ -380,6 +380,7 @@ int enum_variant_value(int id, const char *name)
     return -1;
 }
 int enum_variant_count(int id) { return enum_variants[id].count; }
+const char *enum_variant_name(int id, int variant) { return enum_variants[id].names[variant]; }
 int add_union(char *name)
 {
     if (findglob(name) >= 0)
@@ -406,6 +407,7 @@ int union_variant(int id, const char *name)
 }
 int union_variant_type(int id, int variant) { return union_variants[id].types[variant]; }
 int union_variant_count(int id) { return union_variants[id].count; }
+const char *union_variant_name(int id, int variant) { return union_variants[id].names[variant]; }
 int add_interface(char *name)
 {
     if (findglob(name) >= 0)
@@ -431,9 +433,28 @@ void add_interface_method(int id, const char *name, const int *params, int count
     interface_methods[id].count++;
 }
 int interface_method_count(int id) { return interface_methods[id].count; }
+const char *interface_method_name(int id, int method) { return interface_methods[id].names[method]; }
 int interface_method_param_count(int id, int method) { return interface_methods[id].counts[method]; }
 int interface_method_param_type(int id, int method, int index) { return interface_methods[id].params[method][index]; }
 int interface_method_result(int id, int method) { return interface_methods[id].results[method]; }
+int find_string_override(int type)
+{
+    int pointer = is_pointer(type);
+    int base = pointer ? value_at(type) : type;
+    if (base < TYPE_STRUCT_BASE || base >= TYPE_STRUCT_BASE + NSYMBOLS)
+        return -1;
+    int id = find_method(base - TYPE_STRUCT_BASE, "toString", pointer);
+    return id >= 0 ? id : find_method(base - TYPE_STRUCT_BASE, "toString", !pointer);
+}
+
+const char *struct_display_name(int id)
+{
+    if (layouts[id].generic_origin)
+        id = layouts[id].generic_origin - 1;
+    const char *name = Gsym[id].name;
+    return layouts[id].owner[0] ? name + strlen(layouts[id].owner) + 2 : name;
+}
+
 int interface_implementation(int id, int method, int struct_id)
 {
     int implementation = find_method(struct_id, interface_methods[id].names[method], 1);
@@ -617,6 +638,7 @@ void freeloclsyms(void)
     {
         free(Gsym[i].name);
         free(Gsym[i].method_name);
+        free(Gsym[i].trace_name);
         memset(&Gsym[i], 0, sizeof(Gsym[i]));
     }
     Locls = NSYMBOLS - 1;
@@ -632,6 +654,7 @@ void rollback_globals(int count)
         memset(&layouts[i], 0, sizeof(layouts[i]));
         free(Gsym[i].name);
         free(Gsym[i].method_name);
+        free(Gsym[i].trace_name);
         memset(&Gsym[i], 0, sizeof(Gsym[i]));
     }
     Globs = count;

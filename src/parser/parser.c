@@ -130,6 +130,8 @@ static ast_node *union_member(int id)
 
 ast_node *coerce_interface(ast_node *value, int expected)
 {
+    if (is_stringable(expected) && value->type != expected)
+        return make_typed_node(A_STRINGABLEBOX, value, NULL, NULL, find_string_override(value->type), expected);
     if (is_interface(expected) && value->type != expected && value->type != TYPE_NULL)
         return make_typed_node(A_INTERFACEBOX, value, NULL, NULL, expected - TYPE_INTERFACE_BASE, expected);
     return value;
@@ -141,14 +143,13 @@ static void check_arg_type(ast_node **argument, int expected, int index, const c
     int actual = arg->type;
     int string_id = findglob("std__string__string");
     if (string_id >= 0 && expected == TYPE_STRUCT_BASE + string_id &&
-        (actual == TYPE_I64 || actual == TYPE_I32 || actual == TYPE_U8))
+        (actual == TYPE_I64 || actual == TYPE_I32 || actual == TYPE_U8 || actual == TYPE_BOOL ||
+         is_stringable(actual)))
     {
-        const char *converter = actual == TYPE_I64 ? "std__string__from_i64" : actual == TYPE_I32 ? "std__string__from_i32"
-                                                                                                  : "std__string__from_u8";
-        int converter_id = findglob((char *)converter);
-        if (converter_id < 0)
-            fatalf("missing string converter %s\n", converter);
-        *argument = make_typed_node(A_FUNCCALL, arg, NULL, NULL, converter_id, expected);
+        *argument = is_stringable(actual) ?
+            make_typed_node(A_INTERFACECALL, arg, NULL, NULL,
+                            interface_method(actual - TYPE_INTERFACE_BASE, "toString"), expected) :
+            make_typed_node(A_TOSTRING, arg, NULL, NULL, 0, expected);
         return;
     }
     if (!type_compatible(expected, actual))
@@ -285,6 +286,24 @@ ast_node *methodcall(int struct_id, const char *name, ast_node *receiver, source
     return make_typed_node(A_FUNCCALL, args, NULL, NULL, id, Gsym[id].type);
 }
 
+static void check_interface_args(ast_node **argument, int iface, int method, int *count)
+{
+    ast_node *arg = *argument;
+    if (!arg)
+        return;
+    if (arg->op == A_GLUE)
+    {
+        check_interface_args(&arg->left, iface, method, count);
+        check_interface_args(&arg->right, iface, method, count);
+        return;
+    }
+    int index = (*count)++;
+    const char *name = interface_method_name(iface, method);
+    if (index >= interface_method_param_count(iface, method))
+        fatalf("too many arguments to interface method %s on line %d\n", name, Line);
+    check_arg_type(argument, interface_method_param_type(iface, method, index), index, name);
+}
+
 ast_node *interface_call(ast_node *receiver, const char *name, source_span span)
 {
     int id = receiver->type - TYPE_INTERFACE_BASE;
@@ -297,30 +316,31 @@ ast_node *interface_call(ast_node *receiver, const char *name, source_span span)
     match(T_LPAREN, "(");
     ast_node *args = args_until(T_RPAREN);
     int count = 0;
-    if (args)
-    {
-        ast_node *stack[64];
-        int top = 0;
-        stack[top++] = args;
-        while (top)
-        {
-            ast_node *arg = stack[--top];
-            if (arg->op == A_GLUE)
-            {
-                stack[top++] = arg->right;
-                stack[top++] = arg->left;
-                continue;
-            }
-            if (count >= interface_method_param_count(id, method) ||
-                !type_compatible(interface_method_param_type(id, method, count), arg->type))
-                fatalf("invalid argument %d to interface method %s on line %d\n", count + 1, name, Line);
-            count++;
-        }
-    }
+    check_interface_args(&args, id, method, &count);
     if (count != interface_method_param_count(id, method))
         fatalf("interface method %s expects %d arguments on line %d\n", name, interface_method_param_count(id, method), Line);
     match(T_RPAREN, ")");
     return make_typed_node(A_INTERFACECALL, receiver, NULL, args, method, interface_method_result(id, method));
+}
+
+ast_node *member_call(ast_node *receiver, const char *name, source_span span)
+{
+    int type = receiver->type;
+    int to_string = !strcmp(name, "toString");
+    if (is_interface(type) && (!to_string || interface_method(type - TYPE_INTERFACE_BASE, name) >= 0))
+        return interface_call(receiver, name, span);
+
+    int base = is_pointer(type) ? value_at(type) : type;
+    if (to_string && type != TYPE_VOID && find_string_override(type) < 0)
+    {
+        match_lparen();
+        match_rparen();
+        return make_typed_node(A_TOSTRING, receiver, NULL, NULL, 0,
+                               TYPE_STRUCT_BASE + findglob("std__string__string"));
+    }
+    if (base < TYPE_STRUCT_BASE || base >= TYPE_STRUCT_BASE + NSYMBOLS)
+        fatalf("method access needs a struct on line %d\n", Line);
+    return methodcall(base - TYPE_STRUCT_BASE, name, receiver, span);
 }
 
 ast_node *syscall_call(void)
@@ -345,12 +365,19 @@ ast_node *syscall_call(void)
 static ast_node *struct_literal(int id)
 {
     ast_node *fields = NULL;
-    int count = struct_field_count(id);
+    uint32_t initialized = 0;
     match_lbrace();
-    for (int i = 0; i < count; i++)
+    while (Token.token != T_RBRACE)
     {
-        if (Token.token != T_IDENT || strcmp(Text, struct_field_name(id, i)))
-            fatalf("expected field %s in %s on line %d\n", struct_field_name(id, i), Gsym[id].name, Line);
+        if (Token.token != T_IDENT)
+            fatalf("field name expected in %s on line %d\n", Gsym[id].name, Line);
+        int i = find_field(id, Text);
+        if (i < 0)
+            fatalf("unknown field %s in %s on line %d\n", Text, Gsym[id].name, Line);
+        uint32_t bit = UINT32_C(1) << i;
+        if (initialized & bit)
+            fatalf("duplicate initializer for field %s on line %d\n", Text, Line);
+        initialized |= bit;
         if (!field_visible(id, i, ModulePrefix))
             fatalf("field %s is private on line %d\n", Text, Line);
         reference_field(id, i, Token.span);
@@ -364,23 +391,35 @@ static ast_node *struct_literal(int id)
             fatalf("field %s expects %s, got %s on line %d\n",
                    struct_field_name(id, i), type_name(field_type), type_name(value->type), Line);
         }
-        ast_node *init = make_typed_node(A_FIELDINIT, NULL, NULL, value,
+        ast_node *init = make_typed_node(A_FIELDINIT, NULL, NULL, coerce_interface(value, field_type),
                                          struct_field_offset(id, i), field_type);
         fields = fields ? make_node(A_GLUE, fields, NULL, init, 0) : init;
-        if (i + 1 < count)
-            match(T_COMMA, ",");
-    }
-    if (count && Token.token == T_COMMA)
+        if (Token.token != T_COMMA)
+            break;
         scan(&Token);
+    }
     match_rbrace();
-    LocalOffset += struct_size(id);
-    return make_typed_node(A_STRUCTLIT, fields, NULL, NULL, -LocalOffset, TYPE_STRUCT_BASE + id);
+    for (int i = 0; i < struct_field_count(id); i++)
+    {
+        if (initialized & (UINT32_C(1) << i))
+            continue;
+        int type = struct_field_type(id, i);
+        if (!is_union(type) && (type < TYPE_STRUCT_BASE || type >= TYPE_STRUCT_BASE + NSYMBOLS))
+            continue;
+        ast_node *init = make_typed_node(A_FIELDINIT, NULL, NULL, make_zero_value(type),
+                                         struct_field_offset(id, i), type);
+        fields = fields ? make_node(A_GLUE, fields, NULL, init, 0) : init;
+    }
+    int type = TYPE_STRUCT_BASE + id;
+    return make_typed_node(A_STRUCTLIT, fields, NULL, NULL, new_local_offset(type), type);
 }
 
 ast_node *primary(void)
 {
     ast_node *n;
     int id;
+    if (Token.token == T_FUNCTION)
+        return anonymous_function();
     if (Token.token == T_INTLIT)
     {
         if (Token.value > INT64_MAX)
@@ -423,6 +462,48 @@ ast_node *primary(void)
         source_span name_span = Token.span;
         scan(&Token);
         int local_enum = resolve_name(name);
+        if (local_enum < 0 && !strcmp(ModulePrefix, "std__unsafe__mem") &&
+            !strcmp(name, "__runtime_item_bytes"))
+        {
+            if (!UnsafeDepth)
+                fatalf("item byte access requires unsafe on line %d\n", Line);
+            match_lparen();
+            ast_node *base = binexpr(0);
+            match(T_COMMA, ",");
+            ast_node *index = binexpr(0);
+            match_rparen();
+            if (!is_pointer(base->type) || value_at(base->type) == TYPE_VOID)
+                fatalf("item byte access expects a pointer to a value on line %d\n", Line);
+            if (index->type < TYPE_U8 || index->type > TYPE_I64)
+                fatalf("item byte access expects an integer index on line %d\n", Line);
+            int stride = storage_size(value_at(base->type));
+            return make_typed_node(A_ADD, base, NULL, make_unary(A_SCALE, index, stride), 0, pointer_to(TYPE_U8));
+        }
+        if (local_enum < 0 && !strcmp(ModulePrefix, "std__unsafe__mem") &&
+            !strcmp(name, "__runtime_item_size"))
+        {
+            int type;
+            parse_type_arguments(&type, 1);
+            if (type == TYPE_VOID)
+                fatalf("item size expects a value type on line %d\n", Line);
+            match_lparen();
+            match_rparen();
+            return make_typed_leaf(A_INTLIT, storage_size(type), TYPE_I64);
+        }
+        if (local_enum < 0 && !strcmp(ModulePrefix, "std__unsafe__mem") &&
+            (!strcmp(name, "__runtime_memmove") || !strcmp(name, "__runtime_memzero")))
+        {
+            if (!UnsafeDepth)
+                fatalf("runtime memory access requires unsafe\n");
+            int move = !strcmp(name, "__runtime_memmove");
+            match_lparen();
+            ast_node *args = args_until(T_RPAREN);
+            if (argument_count(args) != (move ? 3 : 2))
+                fatalf("invalid runtime memory argument count\n");
+            match_rparen();
+            return make_typed_node(A_SYSCALL, args, NULL, NULL, move ? RUNTIME_MEMMOVE : RUNTIME_MEMZERO,
+                                   pointer_to(TYPE_U8));
+        }
         int runtime_io = local_enum < 0 && !strcmp(ModulePrefix, "std__io") &&
                          (!strcmp(name, "__runtime_write") || !strcmp(name, "__runtime_exit"));
         if (runtime_io)
@@ -435,7 +516,8 @@ ast_node *primary(void)
             if (argument_count(args) != (write_call ? 3 : 1))
                 fatalf("invalid runtime I/O argument count\n");
             match(T_RPAREN, ")");
-            return make_typed_node(A_SYSCALL, args, NULL, NULL, write_call ? 1 : 2, TYPE_I64);
+            return make_typed_node(A_SYSCALL, args, NULL, NULL,
+                                   write_call ? RUNTIME_IO_WRITE : RUNTIME_IO_EXIT, TYPE_I64);
         }
         if (Token.token == T_SCOPE && local_enum >= 0 &&
             (Gsym[local_enum].stype == S_ENUM || Gsym[local_enum].stype == S_UNION))
@@ -535,15 +617,21 @@ ast_node *postfix(void)
         }
         if (Token.token == T_DOT)
         {
+            scan(&Token);
+            if (Token.token != T_IDENT)
+                fatalf("member name expected on line %d\n", Line);
+            char member[TEXTLEN + 1];
+            strcpy(member, Text);
+            source_span member_span = Token.span;
+            scan(&Token);
+            if (Token.token == T_LPAREN && (!is_union(n->type) || !strcmp(member, "toString")))
+            {
+                n = member_call(n, member, member_span);
+                continue;
+            }
             if (is_union(n->type))
             {
                 int id = n->type - TYPE_UNION_BASE;
-                scan(&Token);
-                if (Token.token != T_IDENT)
-                    fatalf("union member expected on line %d\n", Line);
-                char member[TEXTLEN + 1];
-                strcpy(member, Text);
-                scan(&Token);
                 if (!strcmp(member, "tag"))
                     n = make_typed_node(A_UNIONTAG, n, NULL, NULL, 0, TYPE_I64);
                 else if (!strncmp(member, "is_", 3))
@@ -563,33 +651,11 @@ ast_node *postfix(void)
                 continue;
             }
             if (is_interface(n->type))
-            {
-                scan(&Token);
-                if (Token.token != T_IDENT)
-                    fatalf("interface method expected on line %d\n", Line);
-                char method[TEXTLEN + 1];
-                strcpy(method, Text);
-                source_span span = Token.span;
-                scan(&Token);
-                n = interface_call(n, method, span);
-                continue;
-            }
+                fatalf("interface method call expected on line %d\n", Line);
             int base_type = is_pointer(n->type) ? value_at(n->type) : n->type;
             if (base_type < TYPE_STRUCT_BASE || base_type >= TYPE_STRUCT_POINTER_BASE)
                 fatalf("field access needs a struct on line %d\n", Line);
             int id = base_type - TYPE_STRUCT_BASE;
-            scan(&Token);
-            if (Token.token != T_IDENT)
-                fatalf("field name expected on line %d\n", Line);
-            char member[TEXTLEN + 1];
-            strcpy(member, Text);
-            source_span member_span = Token.span;
-            scan(&Token);
-            if (Token.token == T_LPAREN)
-            {
-                n = methodcall(id, member, n, member_span);
-                continue;
-            }
             int field = find_field(id, member);
             if (field < 0)
                 fatalf("unknown field %s on line %d\n", member, Line);

@@ -1,0 +1,60 @@
+import std::io;
+import std::string;
+
+struct phase { value: i64; finished: i64; }
+
+function write_line(text: string) {
+    unsafe {
+        io::write(1, string::bytes(text), string::size(text));
+    }
+}
+
+function (state: *phase) finish() {
+    write_line("worker defer\n");
+    state.finished = 1;
+}
+
+function (state: *phase) worker() -> i64 {
+    val message = string::concat("worker ", "resumed\n");
+    defer state.finish();
+    state.value = 1;
+    while (state.value == 1) {}
+    write_line(message);
+    return 42;
+}
+
+function foo() {
+    defer function() {
+        defer io::println("hello from function");
+        io::println("hello from defer");
+    }()
+    io::println("hello from foo");
+}
+
+function main() {
+    io::println("hello from main");
+    foo();
+
+    val state = &phase{};
+    spawn state.worker();
+    while (state.value == 0) {}
+    var count = 0;
+    while (count < 130) {
+        val temporary = string::concat("collection ", "root");
+        count = count + 1;
+    }
+    state.value = 2;
+    while (state.finished == 0) {}
+
+    var number = 7;
+    write_line("main scheduling\n");
+    val callback = function(value: i64) {
+        if (value != 7) { panic("spawn must evaluate arguments before scheduling"); }
+    };
+    spawn callback(number);
+    number = 8;
+    spawn function() {
+        defer write_line("spawn defer\n");
+        write_line("from spawn\n");
+    }()
+}

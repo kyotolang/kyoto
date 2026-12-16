@@ -39,7 +39,7 @@ ast_node *for_statement(void)
         step = make_typed_leaf(A_INTLIT, 1, type);
     ast_node *var = make_typed_leaf(A_IDENT, id, type);
     ast_node *init = make_typed_node(A_ASSIGN, make_typed_leaf(A_LVIDENT, id, type), NULL, start, 0, type);
-    ast_node *cond = make_typed_node(down ? A_GE : A_LE, var, NULL, end, 0, TYPE_I64);
+    ast_node *cond = make_typed_node(down ? A_GT : A_LT, var, NULL, end, 0, TYPE_I64);
     ast_node *inc = make_typed_node(A_ASSIGN, make_typed_leaf(A_LVIDENT, id, type), NULL, make_typed_node(down ? A_SUBTRACT : A_ADD, make_typed_leaf(A_IDENT, id, type), NULL, step, 0, type), 0, type);
     return make_node(A_GLUE, init, NULL, make_node(A_WHILE, cond, inc, body, 0), 0);
 }

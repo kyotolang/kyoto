@@ -2,6 +2,14 @@ LIBRARY KERNEL32.dll
 EXPORTS
     ExitProcess
     GetStdHandle
+    GetCommandLineW
     WriteFile
     VirtualAlloc
     VirtualFree
+    CreateThread
+    CloseHandle
+    Sleep
+    TlsAlloc
+    TlsGetValue
+    TlsSetValue
+    GetCurrentThreadStackLimits

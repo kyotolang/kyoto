@@ -99,23 +99,8 @@ ast_node *assignment_statement(void)
     }
     if (Token.token == T_DOT)
     {
-        if (Gsym[id].stype == S_VAR && is_interface(Gsym[id].type))
-        {
-            scan(&Token);
-            if (Token.token != T_IDENT)
-                fatalf("interface method expected on line %d\n", Line);
-            char method[TEXTLEN + 1];
-            strcpy(method, Text);
-            source_span span = Token.span;
-            scan(&Token);
-            ast_node *call = interface_call(make_typed_leaf(A_IDENT, id, Gsym[id].type), method, span);
-            match_semi();
-            return call;
-        }
-        int type_at_base = is_pointer(Gsym[id].type) ? value_at(Gsym[id].type) : Gsym[id].type;
-        if (Gsym[id].stype != S_VAR || type_at_base < TYPE_STRUCT_BASE || type_at_base >= TYPE_STRUCT_POINTER_BASE)
+        if (Gsym[id].stype != S_VAR)
             fatalf("field assignment needs a struct variable\n");
-        int layout = type_at_base - TYPE_STRUCT_BASE;
         scan(&Token);
         if (Token.token != T_IDENT)
             fatalf("field name expected\n");
@@ -126,10 +111,14 @@ ast_node *assignment_statement(void)
         if (Token.token == T_LPAREN)
         {
             ast_node *receiver = make_typed_leaf(A_IDENT, id, Gsym[id].type);
-            ast_node *call = methodcall(layout, member, receiver, member_span);
+            ast_node *call = member_call(receiver, member, member_span);
             match_semi();
             return call;
         }
+        int type_at_base = is_pointer(Gsym[id].type) ? value_at(Gsym[id].type) : Gsym[id].type;
+        if (type_at_base < TYPE_STRUCT_BASE || type_at_base >= TYPE_STRUCT_BASE + NSYMBOLS)
+            fatalf("field assignment needs a struct variable\n");
+        int layout = type_at_base - TYPE_STRUCT_BASE;
         int field = find_field(layout, member);
         if (field < 0)
             fatalf("unknown field %s\n", member);

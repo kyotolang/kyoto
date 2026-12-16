@@ -42,6 +42,8 @@ void diagnostic_at(source_span span)
 
 void fatalf(const char *msg, ...)
 {
+    if (ScannerProbe)
+        longjmp(*ScannerProbe, 1);
     va_list args;
     va_start(args, msg);
 

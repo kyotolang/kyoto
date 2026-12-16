@@ -1,0 +1,53 @@
+import std::string;
+import std::testing;
+
+enum state { idle, busy }
+struct nested { text: string; value: i64; }
+union outcome { ok: nested; missing; }
+struct greeter {
+    private value: i64;
+    enabled: bool;
+    next: *greeter;
+    child: nested;
+    mode: state;
+    result: outcome;
+    callback: function(i64) -> i64;
+}
+
+struct box<T> { value: T; }
+struct order { first: i64; second: i64; }
+var sequence = 0;
+
+function next() -> i64 {
+    sequence = sequence + 1;
+    return sequence;
+}
+
+function empty<T>() -> box<T> { return box<T>{}; }
+
+function main() {
+    var greeting = greeter{};
+    testing::assert_eq_i64(0, greeting.value);
+    testing::assert(!greeting.enabled, "zero bool");
+    testing::assert(greeting.next == null, "zero pointer");
+    testing::assert_eq_string("", greeting.child.text);
+    testing::assert(greeting.mode == state::idle, "first enum variant");
+    testing::assert(greeting.result.is_ok, "first union variant");
+    testing::assert_eq_i64(0, greeting.result.ok.value);
+    testing::assert(greeting.callback == null, "zero function");
+    testing::assert_eq_string("", string{});
+
+    val partial = greeter{ mode: state::busy, value: 12 };
+    testing::assert_eq_i64(12, partial.value);
+    testing::assert_eq_i64(0, partial.child.value);
+    testing::assert(partial.mode == state::busy, "explicit enum variant");
+
+    var stored = empty<nested>();
+    stored.value = nested{ value: 9 };
+    testing::assert_eq_i64(9, stored.value.value);
+    testing::assert_eq_i64(0, greeting.child.value);
+
+    val ordered = order{ second: next(), first: next(), };
+    testing::assert_eq_i64(1, ordered.second);
+    testing::assert_eq_i64(2, ordered.first);
+}

@@ -39,6 +39,7 @@ target_include_directories(global PUBLIC
 
 add_library(ast STATIC
         src/ast/node.c
+        src/ast/dump.c
         src/ast/interpret.c
 )
 

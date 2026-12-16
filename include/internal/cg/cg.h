@@ -17,17 +17,18 @@ int cgdiv(int r1, int r2);
 
 void cgprintint(int r);
 
-void cgpreamble(void);
+void cgpreamble(const char *entry);
 
 void cgfuncpostamble(int return_type);
 
-void cgfuncpreamble(char *name, int locals);
+void cgfuncpreamble(char *name, int locals, const char *trace);
 
 void cgpostamble(void);
 
 void freeall_registers(void);
 
 int cgloadsymbol(int id);
+int cgloadarg(int index);
 
 int cgloadint(int64_t value);
 int cgmod(int r1, int r2);
@@ -65,6 +66,8 @@ void cgdiscard(int r);
 int cgsave(void);
 void cgrestore(int saved);
 void cgpusharg(int r);
+void cgqueuecall(int argc, const char *runtime);
+void cgpoll(void);
 int cgcall(char *name, int argc);
 int cgloadfuncaddress(char *name);
 int cgcallindirect(int argc);

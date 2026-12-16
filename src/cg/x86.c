@@ -10,7 +10,8 @@ static int free_reg[4];
 static char *reg[4] = {"%r8", "%r9", "%r10", "%r11"}, *byte[4] = {"%r8b", "%r9b", "%r10b", "%r11b"};
 static char *reg32[4] = {"%r8d", "%r9d", "%r10d", "%r11d"};
 static char *arg[6] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
-static int strings;
+static int strings, frame_name;
+static const char *frame_trace;
 static char current_section[TEXTLEN + 16];
 static int stack_depth;
 static int alloc(void)
@@ -133,7 +134,7 @@ void cgprintint(int r)
     (void)r;
     fatalf("print is unavailable in freestanding Kyoto; use syscall\n");
 }
-void cgpreamble(void)
+void cgpreamble(const char *entry)
 {
     freeall_registers();
     stack_depth = 0;
@@ -143,11 +144,15 @@ void cgpreamble(void)
         fputs("\t.section .kroots,\"dw\"\n\t.p2align 3\n\t.quad 0\n\t.globl __kyoto_global_roots_start\n__kyoto_global_roots_start:\n"
               "\t.text\n\t.globl kyoto_start\n\t.seh_proc kyoto_start\nkyoto_start:\n"
               "\tsubq $40, %rsp\n\t.seh_stackalloc 40\n\t.seh_endprologue\n"
-              "\tleaq 40(%rsp), %rdi\n\tcall gc_init\n\tcall __kyoto_init_globals\n\tcall main\n"
+              "\tleaq 40(%rsp), %rdi\n\tcall gc_init\n\tcall __kyoto_init_globals\n", Outfile);
+        fprintf(Outfile, "\tcall %s\n", entry);
+        fputs("\tmovq %rax, %rdi\n\tcall kyoto_drain\n"
               "\tmovl %eax, %ecx\n\tcallq *__imp_ExitProcess(%rip)\n\tint3\n\t.seh_endproc\n", Outfile);
         return;
     }
-    fputs("\t.section .data.kyoto_roots,\"aw\"\n\t.globl __kyoto_global_roots_start\n__kyoto_global_roots_start:\n\t.text\n\t.globl _start\n_start:\n\tmovq %rsp, %rdi\n\tcall gc_init\n\tcall __kyoto_init_globals\n\tcall main\n\tmovq %rax, %rdi\n\tmovq $60, %rax\n\tsyscall\n", Outfile);
+    fputs("\t.section .data.kyoto_roots,\"aw\"\n\t.globl __kyoto_global_roots_start\n__kyoto_global_roots_start:\n\t.text\n\t.globl _start\n_start:\n\tmovq %rsp, %rdi\n\tcall gc_init\n\tcall __kyoto_init_globals\n", Outfile);
+    fprintf(Outfile, "\tcall %s\n\tmovq %%rax, %%rdi\n\tcall kyoto_drain\n"
+                     "\tmovq %%rax, %%rdi\n\tmovq $60, %%rax\n\tsyscall\n", entry);
 }
 void cgpostamble(void)
 {
@@ -156,11 +161,13 @@ void cgpostamble(void)
     if (!WindowsTarget)
         fputs("\t.section .note.GNU-stack,\"\",@progbits\n", Outfile);
 }
-void cgfuncpreamble(char *name, int locals)
+void cgfuncpreamble(char *name, int locals, const char *trace)
 {
     stack_depth = 0;
     freeall_registers();
-    int frame = (locals + 15) & ~15;
+    // Keep the runtime's kyoto_frame below the parameters and local storage.
+    int record = -(locals + 24);
+    int frame = (-record + 15) & ~15;
     if (snprintf(current_section, sizeof(current_section), ".text.%s", name) >= (int)sizeof(current_section))
         fatalf("function name too long\n");
     if (WindowsTarget)
@@ -173,14 +180,23 @@ void cgfuncpreamble(char *name, int locals)
     for (int i = 0; i < NSYMBOLS; i++)
         if (Gsym[i].class == C_PARAM)
             fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", arg[-Gsym[i].posn / 8 - 1], Gsym[i].posn);
+    frame_name = next_label();
+    frame_trace = trace;
+    fprintf(Outfile, "\tleaq %d(%%rbp), %%rdi\n\tleaq .Lframe%d(%%rip), %%rsi\n\tcall kyoto_enter\n",
+            record, frame_name);
 }
 void cgfuncpostamble(int return_type)
 {
     if (stack_depth)
         fatalf("unbalanced call stack in code generator\n");
+    fputs("\tpushq %rax\n\tsubq $8, %rsp\n\tcall kyoto_leave\n\taddq $8, %rsp\n\tpopq %rax\n", Outfile);
     if (return_type == TYPE_VOID)
         fputs("\txorl %eax, %eax\n", Outfile);
     fputs("\tleave\n\tret\n", Outfile);
+    fprintf(Outfile, ".Lframe%d:\n", frame_name);
+    for (const unsigned char *p = (const unsigned char *)frame_trace; *p; p++)
+        fprintf(Outfile, "\t.byte %u\n", *p);
+    fputs("\t.byte 0\n", Outfile);
 }
 int cgloadsymbol(int id)
 {
@@ -399,6 +415,30 @@ void cgpusharg(int r)
     stack_depth++;
     release(r);
 }
+void cgqueuecall(int argc, const char *runtime)
+{
+    fputs("\tmovq %rsp, %rdi\n", Outfile);
+    fprintf(Outfile, "\tmovl $%d, %%esi\n", argc);
+    int padding = (stack_depth & 1) ? 8 : 0;
+    if (padding)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fprintf(Outfile, "\tcall %s\n", runtime);
+    fprintf(Outfile, "\taddq $%d, %%rsp\n", 8 * (argc + 1) + padding);
+    stack_depth -= argc + 1;
+}
+void cgpoll(void)
+{
+    int done = next_label();
+    fprintf(Outfile, "\tcmpl $0, __kyoto_gc_requested(%%rip)\n\tje L%d\n", done);
+    int saved = cgsave();
+    if (stack_depth & 1)
+        fputs("\tsubq $8, %rsp\n", Outfile);
+    fputs("\tcall kyoto_poll\n", Outfile);
+    if (stack_depth & 1)
+        fputs("\taddq $8, %rsp\n", Outfile);
+    cgrestore(saved);
+    cglabel(done);
+}
 static int compare(int op, int a, int b)
 {
     static char *cc[] = {"sete", "setne", "setl", "setle", "setg", "setge"};
@@ -450,6 +490,12 @@ int cgloadfuncaddress(char *name)
     fprintf(Outfile, "\tleaq %s(%%rip), %s\n", name, reg[r]);
     return r;
 }
+int cgloadarg(int index)
+{
+    int r = alloc();
+    fprintf(Outfile, "\tmovq %s, %s\n", arg[index], reg[r]);
+    return r;
+}
 int cgcallindirect(int argc)
 {
     if (argc > 6)
@@ -469,13 +515,9 @@ int cgcallindirect(int argc)
 }
 int cgsyscall(int argc)
 {
-    static char *r[] = {"%rax", "%rdi", "%rsi", "%rdx", "%r10", "%r8", "%r9"};
     if (argc < 1 || argc > 7)
         fatalf("syscall expects 1..7 arguments\n");
-    for (int i = argc - 1; i >= 0; i--)
-        fprintf(Outfile, "\tpopq %s\n", r[i]);
-    stack_depth -= argc;
-    fputs("\tsyscall\n", Outfile);
+    cgqueuecall(argc - 1, "kyoto_syscall");
     int out = alloc();
     fprintf(Outfile, "\tmovq %%rax, %s\n", reg[out]);
     return out;

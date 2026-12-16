@@ -1,4 +1,5 @@
 #include <internal/cg/codegen.h>
+#include <string.h>
 #include <internal/cg/cg.h>
 #include <internal/global/global.h>
 #include <internal/sym/symbol.h>
@@ -23,45 +24,143 @@ static int copy_value(int r, int type)
     }
     return r;
 }
-static int push_args(ast_node *n, int function, int *position)
+static int push_args(ast_node *n, const int *params, int *position)
 {
     if (!n)
         return 0;
     if (n->op == A_GLUE)
-        return push_args(n->left, function, position) + push_args(n->right, function, position);
+    {
+        int left = push_args(n->left, params, position);
+        return left + push_args(n->right, params, position);
+    }
     int r = genAST(n, NOREG, 0);
-    if (function >= 0)
-        r = copy_value(r, Gsym[function].param_types[(*position)++]);
+    if (params)
+        r = copy_value(r, params[(*position)++]);
     cgpusharg(r);
     return 1;
 }
 int gen_funccall(ast_node *n)
 {
     int saved = cgsave(), position = 0;
-    int argc = push_args(n->left, n->v.id, &position);
+    int argc = push_args(n->left, Gsym[n->v.id].param_types, &position);
     int r = cgcall(Gsym[n->v.id].name, argc);
     cgrestore(saved);
     return r;
 }
-static int push_value_args(ast_node *n, int type, int *position)
+static int push_value_args(ast_node *n, int type)
 {
-    if (!n)
-        return 0;
-    if (n->op == A_GLUE)
-        return push_value_args(n->left, type, position) + push_value_args(n->right, type, position);
-    int r = copy_value(genAST(n, NOREG, 0), function_param_type(type, (*position)++));
-    cgpusharg(r);
-    return 1;
+    int params[6], position = 0;
+    for (int i = 0; i < function_param_count(type); i++)
+        params[i] = function_param_type(type, i);
+    return push_args(n, params, &position);
 }
 static int gen_valuecall(ast_node *n)
 {
-    int saved = cgsave(), position = 0;
+    int saved = cgsave();
     cgpusharg(genAST(n->left, NOREG, 0));
-    int argc = push_value_args(n->right, n->v.id, &position);
+    int argc = push_value_args(n->right, n->v.id);
     int r = cgcallindirect(argc);
     cgrestore(saved);
     return r;
 }
+
+static int format_string(int value, int type)
+{
+    int string_type = TYPE_STRUCT_BASE + findglob("std__string__string");
+    if (type == string_type)
+        return value;
+    if (type == TYPE_NULL)
+    {
+        cgdiscard(value);
+        return cgstring("null", 4);
+    }
+    if (is_interface(type))
+    {
+        int iface = type - TYPE_INTERFACE_BASE;
+        int method = interface_method(iface, "toString");
+        if (method >= 0 && !interface_method_param_count(iface, method) &&
+            interface_method_result(iface, method) == string_type)
+        {
+            cgpusharg(cgfieldload(cgdup(value), 8 * (method + 1), TYPE_I64));
+            cgpusharg(cgfieldload(value, 0, TYPE_I64));
+            return cgcallindirect(1);
+        }
+    }
+    cgpusharg(value);
+    if (type >= TYPE_U8 && type <= TYPE_I64)
+        return cgcall("std__string__from_i64", 1);
+    if (type == TYPE_BOOL)
+        return cgcall("std__string____from_bool", 1);
+
+    int base = is_pointer(type) ? value_at(type) : type;
+    const char *name = base >= TYPE_STRUCT_BASE && base < TYPE_STRUCT_BASE + NSYMBOLS ?
+        struct_display_name(base - TYPE_STRUCT_BASE) : type_name(type);
+    cgpusharg(cgstring((char *)name, strlen(name)));
+    return cgcall("kyoto_describe", 2);
+}
+
+static struct { int type, method; } string_thunks[NSYMBOLS];
+static int string_thunk_count;
+
+static void string_thunk_name(int type, int method, char *name, size_t size)
+{
+    int i = 0;
+    for (; i < string_thunk_count; i++)
+        if (string_thunks[i].type == type && string_thunks[i].method == method)
+            break;
+    if (i == string_thunk_count)
+    {
+        if (i == NSYMBOLS)
+            fatalf("too many stringable implementations\n");
+        string_thunks[i].type = type;
+        string_thunks[i].method = method;
+        string_thunk_count++;
+    }
+    snprintf(name, size, "__kyoto$stringable_%d", i);
+}
+
+static int gen_stringablebox(ast_node *n)
+{
+    int type = n->left->type, method = n->v.id;
+    int receiver = genAST(n->left, NOREG, 0);
+    if (method >= 0)
+        receiver = copy_value(receiver, type);
+    cgspill(receiver);
+    int box = cgalloc(cgloadint(16), 1);
+    cgdiscard(cgfieldstore(cgunspill(), cgdup(box), 0, TYPE_I64));
+    char thunk[40], *target = thunk;
+    if (method >= 0 && Gsym[method].method_pointer)
+        target = Gsym[method].name;
+    else
+        string_thunk_name(type, method, thunk, sizeof(thunk));
+    cgdiscard(cgfieldstore(cgloadfuncaddress(target), cgdup(box), 8, TYPE_I64));
+    return box;
+}
+
+static void gen_string_thunks(void)
+{
+    int result_type = TYPE_STRUCT_BASE + findglob("std__string__string");
+    for (int i = 0; i < string_thunk_count; i++)
+    {
+        char name[40];
+        snprintf(name, sizeof(name), "__kyoto$stringable_%d", i);
+        cgfuncpreamble(name, 0, "stringable.toString");
+        int method = string_thunks[i].method;
+        int value = cgloadarg(0);
+        if (method >= 0)
+        {
+            cgpusharg(copy_value(value, Gsym[method].param_types[0]));
+            value = cgcall(Gsym[method].name, 1);
+        }
+        else
+            value = format_string(value, string_thunks[i].type);
+        int done = next_label();
+        cgreturn(value, done, result_type);
+        cglabel(done);
+        cgfuncpostamble(result_type);
+    }
+}
+
 static int gen_interfacebox(ast_node *n)
 {
     int id = n->v.id;
@@ -88,16 +187,47 @@ static int gen_interfacecall(ast_node *n)
     int box = genAST(n->left, NOREG, 0);
     cgpusharg(cgfieldload(cgdup(box), 8 * (n->v.id + 1), TYPE_I64));
     cgpusharg(cgfieldload(box, 0, TYPE_I64));
-    int argc = 1 + push_args(n->right, -1, &position);
+    int argc = 1 + push_args(n->right, NULL, &position);
     int result = cgcallindirect(argc);
     cgrestore(saved);
     return result;
 }
+static void gen_queued_call(ast_node *call, const char *runtime)
+{
+    int argc, position = 0;
+    if (call->op == A_FUNCCALL)
+    {
+        cgpusharg(cgloadfuncaddress(Gsym[call->v.id].name));
+        argc = push_args(call->left, Gsym[call->v.id].param_types, &position);
+    }
+    else if (call->op == A_CALLVALUE)
+    {
+        cgpusharg(genAST(call->left, NOREG, 0));
+        argc = push_value_args(call->right, call->v.id);
+    }
+    else
+    {
+        int box = genAST(call->left, NOREG, 0);
+        cgpusharg(cgfieldload(cgdup(box), 8 * (call->v.id + 1), TYPE_I64));
+        cgpusharg(cgfieldload(box, 0, TYPE_I64));
+        int iface = call->left->type - TYPE_INTERFACE_BASE, method = call->v.id, params[5];
+        for (int i = 0; i < interface_method_param_count(iface, method); i++)
+            params[i] = interface_method_param_type(iface, method, i);
+        argc = 1 + push_args(call->right, params, &position);
+    }
+    cgqueuecall(argc, runtime);
+}
 static int gen_syscall(ast_node *n)
 {
+    static char *const runtime_functions[] = {
+        [RUNTIME_IO_WRITE] = "kyoto_io_write",
+        [RUNTIME_IO_EXIT] = "kyoto_io_exit",
+        [RUNTIME_MEMMOVE] = "kyoto_memmove",
+        [RUNTIME_MEMZERO] = "kyoto_memzero",
+    };
     int saved = cgsave(), position = 0;
-    int argc = push_args(n->left, -1, &position);
-    int r = n->v.id ? cgcall(n->v.id == 1 ? "kyoto_io_write" : "kyoto_io_exit", argc) : cgsyscall(argc);
+    int argc = push_args(n->left, NULL, &position);
+    int r = n->v.id ? cgcall(runtime_functions[n->v.id], argc) : cgsyscall(argc);
     cgrestore(saved);
     return r;
 }
@@ -128,16 +258,24 @@ static int logical(ast_node *n)
     return result;
 }
 
+static int gen_initializer(ast_node *value)
+{
+    int result = genAST(value, NOREG, 0);
+    return value->op == A_ZEROSTRUCT ? result : copy_value(result, value->type);
+}
+
 static void init_fields(ast_node *n, int base)
 {
+    if (!n)
+        return;
     if (n->op == A_GLUE)
     {
         init_fields(n->left, base);
         init_fields(n->right, base);
         return;
     }
-    int value = copy_value(genAST(n->right, NOREG, 0), n->type);
-    int address = cgloadslot(base);
+    int value = gen_initializer(n->right);
+    int address = base ? cgloadslot(base) : cgpeek();
     cgdiscard(cgfieldstore(value, address, n->v.intvalue, n->type));
 }
 
@@ -155,7 +293,7 @@ int genAST(ast_node *n, int reg, int parent)
         genfreeregs();
         return NOREG;
     case A_FUNCTION:
-        cgfuncpreamble(Gsym[n->v.id].name, Gsym[n->v.id].size);
+        cgfuncpreamble(Gsym[n->v.id].name, Gsym[n->v.id].size, Gsym[n->v.id].trace_name);
         genAST(n->left, NOREG, n->op);
         cglabel(Gsym[n->v.id].endlabel);
         cgfuncpostamble(Gsym[n->v.id].type);
@@ -202,6 +340,14 @@ int genAST(ast_node *n, int reg, int parent)
         a = n->left ? copy_value(genAST(n->left, NOREG, n->op), n->type) : NOREG;
         cgreturn(a, n->v.intvalue, n->type);
         return NOREG;
+    case A_PANIC:
+        cgpusharg(genAST(n->left, NOREG, n->op));
+        cgdiscard(cgcall("kyoto_panic", 1));
+        return NOREG;
+    case A_DEFER:
+    case A_SPAWN:
+        gen_queued_call(n->left, n->op == A_SPAWN ? "kyoto_spawn" : "kyoto_defer");
+        return NOREG;
     case A_FUNCCALL:
         return gen_funccall(n);
     case A_FUNREF:
@@ -210,6 +356,15 @@ int genAST(ast_node *n, int reg, int parent)
         return gen_valuecall(n);
     case A_INTERFACEBOX:
         return gen_interfacebox(n);
+    case A_STRINGABLEBOX:
+        return gen_stringablebox(n);
+    case A_TOSTRING:
+    {
+        int saved = cgsave();
+        a = format_string(genAST(n->left, NOREG, n->op), n->left->type);
+        cgrestore(saved);
+        return a;
+    }
     case A_INTERFACECALL:
         return gen_interfacecall(n);
     case A_SYSCALL:
@@ -220,14 +375,18 @@ int genAST(ast_node *n, int reg, int parent)
         return cgstring(n->svalue, n->v.intvalue);
     case A_STRUCTLIT:
         cgnewstruct(struct_size(n->type - TYPE_STRUCT_BASE), n->v.intvalue);
-        if (n->left)
-            init_fields(n->left, n->v.intvalue);
+        init_fields(n->left, n->v.intvalue);
         return cgloadslot(n->v.intvalue);
+    case A_ZEROSTRUCT:
+        a = cgalloc(cgloadint(struct_size(n->type - TYPE_STRUCT_BASE)), 1);
+        cgspill(a);
+        init_fields(n->left, 0);
+        return cgunspill();
     case A_ALLOC:
         a = genAST(n->left, NOREG, n->op);
         return cgalloc(a, n->v.intvalue);
     case A_UNIONNEW:
-        a = n->left ? copy_value(genAST(n->left, NOREG, n->op), n->left->type) : cgloadint(0);
+        a = n->left ? gen_initializer(n->left) : cgloadint(0);
         return cgunionnew(a, n->v.intvalue);
     case A_UNIONTAG:
         return cguniontag(genAST(n->left, NOREG, n->op));
@@ -304,6 +463,7 @@ int gen_while_ast(ast_node *n)
     break_label = end;
     continue_label = step;
     cglabel(start);
+    cgpoll();
     condition(n->left, end);
     genAST(n->right, NOREG, A_WHILE);
     if (n->mid)
@@ -317,7 +477,41 @@ int gen_while_ast(ast_node *n)
     continue_label = old_continue;
     return NOREG;
 }
-void genpreamble(void) { cgpreamble(); }
-void genpostamble(void) { cgpostamble(); }
+void genpreamble(const char *entry) { cgpreamble(entry); }
+void gen_test_entry(const int *tests, int count)
+{
+    cgfuncpreamble("__kyoto_test_entry", 8, "__kyoto_test_entry");
+    int selection = cgcall("kyoto_test_index", 0);
+    cgdiscard(cgfieldstore(selection, cgstackaddr(-8), 0, TYPE_I64));
+    int done = next_label();
+    for (int i = 0; i < count; i++)
+    {
+        int skip = next_label(), id = tests[i], receiver = Gsym[id].method_owner;
+        int index = cgfieldload(cgstackaddr(-8), 0, TYPE_I64);
+        cgcompare_and_jump(A_EQ, index, cgloadint(i + 1), skip);
+        if (receiver)
+            cgpusharg(genAST(make_zero_value(TYPE_STRUCT_BASE + receiver - 1), NOREG, 0));
+        int status = cgcall(Gsym[id].name, receiver != 0);
+        if (Gsym[id].type != TYPE_VOID)
+        {
+            cgpusharg(status);
+            cgpusharg(cgloadint(Gsym[id].type == TYPE_BOOL));
+            status = cgcall("kyoto_test_result", 2);
+        }
+        cgreturn(status, done, TYPE_I64);
+        cgdiscard(status);
+        cglabel(skip);
+    }
+    int invalid = cgloadint(2);
+    cgreturn(invalid, done, TYPE_I64);
+    cglabel(done);
+    cgfuncpostamble(TYPE_I64);
+}
+
+void genpostamble(void)
+{
+    gen_string_thunks();
+    cgpostamble();
+}
 void genfreeregs(void) { freeall_registers(); }
 void genprintint(int r) { cgprintint(r); }
