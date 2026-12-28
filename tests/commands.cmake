@@ -183,3 +183,7 @@ expect_check_error(switch_return "function f(x: i64) -> i64 { switch (x) { case 
 expect_check_error(switch_break "function f(x: i64) -> i64 { switch (x) { case 1: break; default: return 2; } }" "missing return")
 expect_check_error(switch_continue "function main() { switch (1) { case 1: continue; } }" "continue outside loop")
 expect_check_error(case_scope "function main() { switch (1) { case 1: val local = 1; default: val value = local; } }" "unknown symbol local")
+
+expect_check_error(case_assignment "function main() { var x = 1; switch { case x = 5: break; } }" "use == for comparison")
+expect_check_error(case_not_bool "function main() { switch { case 42: break; } }" "condition expects bool")
+expect_check_error(condition_return "function f(x: i64) -> i64 { switch { case x == 5: return 1; } }" "missing return")

@@ -209,6 +209,14 @@ const char *type_name(int type)
     }
 }
 
+int is_builtin_sum(int type)
+{
+    if (!is_union(type))
+        return 0;
+    int origin = generic_struct_origin(type - TYPE_UNION_BASE);
+    return origin && (!strcmp(Gsym[origin - 1].name, "$result") || !strcmp(Gsym[origin - 1].name, "$option"));
+}
+
 int is_stringable(int type)
 {
     return is_interface(type) && !strcmp(Gsym[type - TYPE_INTERFACE_BASE].name, "std__string__stringable");

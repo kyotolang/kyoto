@@ -1,0 +1,52 @@
+import kyoto::compiler::scanner;
+import std::io;
+import std::string;
+
+function show_position(pos: scanner::position) {
+    io::print(pos.offset.to_string());
+    io::print(" ");
+    io::print(pos.line.to_string());
+    io::print(" ");
+    io::print(pos.column.to_string());
+    io::print(" ");
+}
+
+function show(item: scanner::token, source: string) {
+    show_position(item.start);
+    show_position(item.end);
+    io::print(scanner::kind_name(item.category));
+    switch (item.category) {
+        case scanner::kind::identifier:
+            io::print(" ");
+            io::print(item.lexeme(source));
+        case scanner::kind::integer:
+            io::print(" ");
+            io::print(item.integer_value.to_string());
+        case scanner::kind::quoted:
+            io::print(" ");
+            io::print(string::size(item.string_value).to_string());
+    }
+    io::println("");
+}
+
+function main() -> i64 {
+    val read = io::read_all();
+    if (read.is_error) {
+        io::println(string::concat("stdin error ", read.error.to_string()));
+        return 1;
+    }
+    val input = scanner::start_scan(read.ok);
+    while (true) {
+        val step_result = input.next();
+        if (step_result.is_error) {
+            val problem = step_result.error;
+            show_position(problem.start);
+            show_position(problem.end);
+            io::println(problem.message);
+            return 1;
+        }
+        val item = step_result.ok;
+        show(item, read.ok);
+        if (item.category == scanner::kind::eof) { return 0; }
+    }
+}

@@ -5,7 +5,7 @@
 #include <internal/sym/symbol.h>
 #include <internal/util/util.h>
 
-static int copy_value(int r, int type)
+int copy_value(int r, int type)
 {
     if (type < TYPE_STRUCT_BASE || type >= TYPE_STRUCT_POINTER_BASE)
         return r;
@@ -62,109 +62,6 @@ static int gen_valuecall(ast_node *n)
     int r = cgcallindirect(argc);
     cgrestore(saved);
     return r;
-}
-
-static int format_string(int value, int type)
-{
-    int string_type = TYPE_STRUCT_BASE + findglob("std__string__string");
-    if (type == string_type)
-        return value;
-    if (type == TYPE_NULL)
-    {
-        cgdiscard(value);
-        return cgstring("null", 4);
-    }
-    if (is_interface(type))
-    {
-        int iface = type - TYPE_INTERFACE_BASE;
-        int method = interface_method(iface, "to_string");
-        if (method >= 0 && !interface_method_param_count(iface, method) &&
-            interface_method_result(iface, method) == string_type)
-        {
-            cgpusharg(cgfieldload(cgdup(value), 8 * (method + 1), TYPE_I64));
-            cgpusharg(cgfieldload(value, 0, TYPE_I64));
-            return cgcallindirect(1);
-        }
-    }
-    cgpusharg(value);
-    if (is_float(type))
-    {
-        cgpusharg(cgloadint(type));
-        return cgcall("kyoto_format_float", 2);
-    }
-    if (type == TYPE_U64)
-        return cgcall("std__string__from_u64", 1);
-    if (is_integer(type))
-        return cgcall("std__string__from_i64", 1);
-    if (type == TYPE_BOOL)
-        return cgcall("std__string____from_bool", 1);
-
-    int base = is_pointer(type) ? value_at(type) : type;
-    const char *name = base >= TYPE_STRUCT_BASE && base < TYPE_STRUCT_BASE + NSYMBOLS ?
-        struct_display_name(base - TYPE_STRUCT_BASE) : type_name(type);
-    cgpusharg(cgstring((char *)name, strlen(name)));
-    return cgcall("kyoto_describe", 2);
-}
-
-static struct { int type, method; } string_thunks[NSYMBOLS];
-static int string_thunk_count;
-
-static void string_thunk_name(int type, int method, char *name, size_t size)
-{
-    int i = 0;
-    for (; i < string_thunk_count; i++)
-        if (string_thunks[i].type == type && string_thunks[i].method == method)
-            break;
-    if (i == string_thunk_count)
-    {
-        if (i == NSYMBOLS)
-            fatalf("too many stringable implementations\n");
-        string_thunks[i].type = type;
-        string_thunks[i].method = method;
-        string_thunk_count++;
-    }
-    snprintf(name, size, "__kyoto$stringable_%d", i);
-}
-
-static int gen_stringablebox(ast_node *n)
-{
-    int type = n->left->type, method = n->v.id;
-    int receiver = genAST(n->left, NOREG, 0);
-    if (method >= 0)
-        receiver = copy_value(receiver, type);
-    cgspill(receiver);
-    int box = cgalloc(cgloadint(16), 1);
-    cgdiscard(cgfieldstore(cgunspill(), cgdup(box), 0, TYPE_I64));
-    char thunk[40], *target = thunk;
-    if (method >= 0 && Gsym[method].method_pointer)
-        target = Gsym[method].name;
-    else
-        string_thunk_name(type, method, thunk, sizeof(thunk));
-    cgdiscard(cgfieldstore(cgloadfuncaddress(target), cgdup(box), 8, TYPE_I64));
-    return box;
-}
-
-static void gen_string_thunks(void)
-{
-    int result_type = TYPE_STRUCT_BASE + findglob("std__string__string");
-    for (int i = 0; i < string_thunk_count; i++)
-    {
-        char name[40];
-        snprintf(name, sizeof(name), "__kyoto$stringable_%d", i);
-        int value = cgthunkpreamble(name, "stringable.to_string");
-        int method = string_thunks[i].method;
-        if (method >= 0)
-        {
-            cgpusharg(copy_value(value, Gsym[method].param_types[0]));
-            value = cgcall(Gsym[method].name, 1);
-        }
-        else
-            value = format_string(value, string_thunks[i].type);
-        int done = next_label();
-        cgreturn(value, done, result_type);
-        cglabel(done);
-        cgfuncpostamble(result_type);
-    }
 }
 
 static int gen_interfacebox(ast_node *n)

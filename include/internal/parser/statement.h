@@ -14,6 +14,8 @@ ast_node *var_declaration(void);
 ast_node *print_statement(void);
 ast_node *return_statement(void);
 ast_node *if_statement(void);
+ast_node *switch_statement(void);
+ast_node *case_statements(void);
 ast_node *while_statement(void);
 ast_node *for_statement(void);
 enum { FUNCTION_COMPLETE = -1, FUNCTION_SIGNATURE = -2, FUNCTION_LITERAL = -5 };

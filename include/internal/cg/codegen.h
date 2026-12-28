@@ -23,3 +23,8 @@ void genfreeregs();
 
 void genprintint(int reg);
 int gen_funccall(ast_node *n);
+
+int copy_value(int r, int type);
+int format_string(int value, int type);
+int gen_stringablebox(ast_node *n);
+void gen_string_thunks(void);

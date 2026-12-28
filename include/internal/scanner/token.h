@@ -144,6 +144,7 @@ int is_enum(int type);
 int is_union(int type);
 int is_interface(int type);
 int is_stringable(int type);
+int is_builtin_sum(int type);
 int function_type(const int *params, int count, int result, int unsafe_fn);
 int function_param_type(int type, int index);
 int function_param_count(int type);

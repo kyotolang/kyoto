@@ -38,7 +38,18 @@ function flag(value: bool) -> i64 {
     }
 }
 
+function grade(x: i64, y: i64) -> string {
+    switch {
+        case x == 5: return "first";
+        case y == 6: return "second";
+        default: return "neither";
+    }
+}
+
 function main() {
+    testing::assert_eq("first", grade(5, 6));
+    testing::assert_eq("second", grade(0, 6));
+    testing::assert_eq("neither", grade(0, 0));
     testing::assert_eq("warm or hot", classify(read_mode()));
     switch (read_mode()) {
         case mode::cold: panic("wrong arm");
@@ -65,6 +76,18 @@ function main() {
         case 9: hits = 0;
     }
     testing::assert_eq(2, hits);
+    val before = calls;
+    switch {
+        case false, read_mode() == mode::warm: hits = 10;
+        case read_mode() == mode::warm: panic("condition evaluated twice");
+        default: panic("missed true condition");
+    }
+    testing::assert_eq(before + 1, calls);
+    testing::assert_eq(10, hits);
+    switch {
+        case false: panic("unexpected branch");
+        case true: break;
+    }
     var total = 0;
     for (i64 i in 0..5) {
         switch (i) {

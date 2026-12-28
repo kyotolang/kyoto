@@ -1,0 +1,28 @@
+import kyoto::compiler::scanner;
+import std::testing;
+
+function literals_Test() {
+    val source = "u64 value = 18446744073709551615; \"a\\n\\t\\r\\0\\\"\\\\\" 12.50e-3 \"hello\"";
+    val scanned = scanner::scan(source);
+    if (scanned.is_error) { panic(scanned.error.message); }
+    val items = scanned.ok;
+    testing::assert_eq(9, items.length());
+    val name = items.get(1);
+    testing::assert_eq("value", name.lexeme(source));
+    val number = items.get(3);
+    u64 maximum = 18446744073709551615;
+    testing::assert_eq(maximum, number.integer_value);
+    val escaped = items.get(5);
+    testing::assert_eq("a\n\t\r\0\"\\", escaped.string_value);
+    testing::assert_eq("\"a\\n\\t\\r\\0\\\"\\\\\"", escaped.lexeme(source));
+    val fraction = items.get(6);
+    testing::assert_eq("12.50e-3", fraction.lexeme(source));
+    testing::assert_eq("hello", items.get(7).string_value);
+}
+
+function boundaries_Test() {
+    val bad = scanner::scan("val x = 3e+");
+    testing::assert(bad.is_error, "expected a diagnostic for a missing exponent");
+    testing::assert_eq(8, bad.error.start.offset);
+    testing::assert_eq(11, bad.error.end.offset);
+}

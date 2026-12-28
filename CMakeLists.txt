@@ -74,6 +74,7 @@ add_library(parser_core STATIC
 
 add_library(parser_statements STATIC
         src/parser/statement.c
+        src/parser/switch_statement.c
         src/parser/declaration.c
         src/parser/print.c
         src/parser/assignment.c
@@ -99,6 +100,7 @@ target_link_libraries(parser_statements PUBLIC parser_core ast scanner sym util 
 
 add_library(generator STATIC
         src/cg/codegen.c
+        src/cg/stringable.c
         src/cg/x86.c
 )
 
@@ -107,17 +109,24 @@ target_include_directories(generator PUBLIC
 )
 target_link_libraries(generator PUBLIC ast sym util global)
 
-if(EXISTS "${CMAKE_SOURCE_DIR}/src/runtime/runtime.c")
-    add_library(runtime STATIC
-            src/runtime/runtime.c
-    )
-    target_include_directories(runtime PUBLIC
-            ${CMAKE_SOURCE_DIR}/include
-    )
+set(KYOTO_GC_BACKEND "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/collectors/mark_sweep.inc"
+    CACHE FILEPATH "Collector implementation conforming to src/runtime/collector.h")
+if(NOT EXISTS "${KYOTO_GC_BACKEND}")
+    message(FATAL_ERROR "Unknown Kyoto GC backend: ${KYOTO_GC_BACKEND}")
 endif()
+set(gc_config "${CMAKE_CURRENT_BINARY_DIR}/collector_config.h")
+file(CONFIGURE OUTPUT "${gc_config}" CONTENT "#define KYOTO_GC_BACKEND \"@KYOTO_GC_BACKEND@\"\n" @ONLY)
+file(GLOB runtime_modules CONFIGURE_DEPENDS "src/runtime/*.inc" "src/runtime/*.h")
+set(runtime_sources src/runtime/runtime.c "${gc_config}" "${KYOTO_GC_BACKEND}" ${runtime_modules}
+    include/internal/ast/node.h include/internal/scanner/token.h)
 
 add_executable(kyoto
         src/main.c
+        src/driver/project.c
+        src/driver/discovery.c
+        src/driver/build.c
+        src/driver/compiler.c
+        $<IF:$<BOOL:${WIN32}>,src/driver/windows.c,src/driver/posix.c>
         src/editor/query.c
 )
 
@@ -125,10 +134,10 @@ if(NOT WIN32)
 set(kyoto_runtime_object "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/kyoto-runtime.o")
 add_custom_command(OUTPUT "${kyoto_runtime_object}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-        COMMAND "${CMAKE_C_COMPILER}" -std=c99 -ffreestanding -fno-builtin -fno-stack-protector -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
-                -ffunction-sections -fdata-sections -c "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/gc.c"
+        COMMAND "${CMAKE_C_COMPILER}" -std=c99 -include "${gc_config}" -ffreestanding -fno-builtin -fno-stack-protector -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                -ffunction-sections -fdata-sections -c "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/runtime.c"
                 -o "${kyoto_runtime_object}"
-        DEPENDS src/runtime/gc.c include/internal/ast/node.h include/internal/scanner/token.h
+        DEPENDS ${runtime_sources}
         VERBATIM
 )
 add_custom_target(kyoto_runtime_object DEPENDS "${kyoto_runtime_object}")
@@ -171,10 +180,10 @@ if(KYOTO_WINDOWS_TARGET OR WIN32)
     set(win_imports "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/kyoto-kernel32.lib")
     add_custom_command(OUTPUT "${win_runtime}" "${win_imports}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-        COMMAND "${KYOTO_CLANG}" --target=x86_64-pc-windows-msvc -std=c99 -ffreestanding -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
-                -fno-stack-protector -mno-red-zone -c "${CMAKE_SOURCE_DIR}/src/runtime/gc.c" -o "${win_runtime}"
+        COMMAND "${KYOTO_CLANG}" --target=x86_64-pc-windows-msvc -std=c99 -include "${gc_config}" -ffreestanding -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                -fno-stack-protector -mno-red-zone -c "${CMAKE_SOURCE_DIR}/src/runtime/runtime.c" -o "${win_runtime}"
         COMMAND "${KYOTO_DLLTOOL}" -m i386:x86-64 -d "${CMAKE_SOURCE_DIR}/src/runtime/kernel32.def" -l "${win_imports}"
-        DEPENDS src/runtime/gc.c src/runtime/kernel32.def include/internal/ast/node.h include/internal/scanner/token.h VERBATIM)
+        DEPENDS ${runtime_sources} src/runtime/kernel32.def VERBATIM)
     add_custom_target(windows_runtime DEPENDS "${win_runtime}" "${win_imports}")
     add_dependencies(kyoto windows_runtime)
     install(FILES "${win_runtime}" "${win_imports}" DESTINATION bin)
@@ -195,10 +204,6 @@ target_link_libraries(kyoto
         util
         global
 )
-
-if(TARGET runtime)
-    target_link_libraries(kyoto PRIVATE runtime global)
-endif()
 
 install(TARGETS kyoto
         RUNTIME DESTINATION bin

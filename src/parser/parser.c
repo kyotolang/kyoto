@@ -148,7 +148,7 @@ static void check_arg_type(ast_node **argument, int expected, int index, const c
     int string_id = findglob("std__string__string");
     if (string_id >= 0 && expected == TYPE_STRUCT_BASE + string_id &&
         (is_integer(actual) || is_float(actual) || actual == TYPE_BOOL ||
-         is_stringable(actual)))
+         is_builtin_sum(actual) || is_stringable(actual)))
     {
         *argument = is_stringable(actual) ?
             make_typed_node(A_INTERFACECALL, arg, NULL, NULL,

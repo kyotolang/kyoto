@@ -1,0 +1,443 @@
+import std::string;
+import std::containers::vector;
+
+struct position {
+    offset: i64;
+    line: i64;
+    column: i64;
+}
+
+enum kind {
+    eof, identifier, integer, decimal, quoted, kw_as, kw_bool, kw_break, kw_continue,
+    kw_defer, kw_else, kw_enum, kw_f32, kw_f64, kw_false, kw_for, kw_function, kw_i16,
+    kw_i32, kw_i64, kw_i8, kw_if, kw_import, kw_in, kw_interface, kw_null, kw_panic,
+    kw_case, kw_default, kw_switch,
+    kw_private, kw_return, kw_spawn, kw_step, kw_struct, kw_syscall, kw_true, kw_u16,
+    kw_u32, kw_u64, kw_u8, kw_union, kw_unsafe, kw_val, kw_var, kw_void, kw_while,
+    plus, minus, star, slash, percent, eq, ne, lt, le, gt, ge, assign, semi, lbrace,
+    rbrace, lparen, rparen, lbrack, rbrack, comma, colon, scope, amper, not, and_op, or_op,
+    dotdot, arrow, dot
+}
+
+function kind_name(category: kind) -> string {
+    switch (category) {
+        case kind::eof: return "eof";
+        case kind::identifier: return "identifier";
+        case kind::integer: return "integer";
+        case kind::decimal: return "decimal";
+        case kind::quoted: return "quoted";
+        case kind::kw_as: return "kw_as";
+        case kind::kw_bool: return "kw_bool";
+        case kind::kw_break: return "kw_break";
+        case kind::kw_continue: return "kw_continue";
+        case kind::kw_defer: return "kw_defer";
+        case kind::kw_else: return "kw_else";
+        case kind::kw_enum: return "kw_enum";
+        case kind::kw_f32: return "kw_f32";
+        case kind::kw_f64: return "kw_f64";
+        case kind::kw_false: return "kw_false";
+        case kind::kw_for: return "kw_for";
+        case kind::kw_function: return "kw_function";
+        case kind::kw_i16: return "kw_i16";
+        case kind::kw_i32: return "kw_i32";
+        case kind::kw_i64: return "kw_i64";
+        case kind::kw_i8: return "kw_i8";
+        case kind::kw_if: return "kw_if";
+        case kind::kw_import: return "kw_import";
+        case kind::kw_in: return "kw_in";
+        case kind::kw_interface: return "kw_interface";
+        case kind::kw_null: return "kw_null";
+        case kind::kw_panic: return "kw_panic";
+        case kind::kw_private: return "kw_private";
+        case kind::kw_return: return "kw_return";
+        case kind::kw_spawn: return "kw_spawn";
+        case kind::kw_step: return "kw_step";
+        case kind::kw_struct: return "kw_struct";
+        case kind::kw_syscall: return "kw_syscall";
+        case kind::kw_true: return "kw_true";
+        case kind::kw_u16: return "kw_u16";
+        case kind::kw_u32: return "kw_u32";
+        case kind::kw_u64: return "kw_u64";
+        case kind::kw_u8: return "kw_u8";
+        case kind::kw_union: return "kw_union";
+        case kind::kw_unsafe: return "kw_unsafe";
+        case kind::kw_val: return "kw_val";
+        case kind::kw_var: return "kw_var";
+        case kind::kw_void: return "kw_void";
+        case kind::kw_while: return "kw_while";
+        case kind::plus: return "plus";
+        case kind::minus: return "minus";
+        case kind::star: return "star";
+        case kind::slash: return "slash";
+        case kind::percent: return "percent";
+        case kind::eq: return "eq";
+        case kind::ne: return "ne";
+        case kind::lt: return "lt";
+        case kind::le: return "le";
+        case kind::gt: return "gt";
+        case kind::ge: return "ge";
+        case kind::assign: return "assign";
+        case kind::semi: return "semi";
+        case kind::lbrace: return "lbrace";
+        case kind::rbrace: return "rbrace";
+        case kind::lparen: return "lparen";
+        case kind::rparen: return "rparen";
+        case kind::lbrack: return "lbrack";
+        case kind::rbrack: return "rbrack";
+        case kind::comma: return "comma";
+        case kind::colon: return "colon";
+        case kind::scope: return "scope";
+        case kind::amper: return "amper";
+        case kind::not: return "not";
+        case kind::and_op: return "and_op";
+        case kind::or_op: return "or_op";
+        case kind::dotdot: return "dotdot";
+        case kind::arrow: return "arrow";
+        case kind::dot: return "dot";
+        case kind::kw_case: return "kw_case";
+        case kind::kw_default: return "kw_default";
+        case kind::kw_switch: return "kw_switch";
+    }
+}
+
+struct token {
+    category: kind;
+    integer_value: u64;
+    string_value: string;
+    start: position;
+    end: position;
+}
+
+struct diagnostic {
+    start: position;
+    end: position;
+    message: string;
+}
+
+struct scanner {
+    source: string;
+    private offset: i64;
+    private line: i64;
+    private column: i64;
+}
+
+function start_scan(source: string) -> *scanner {
+    return &scanner{ source: source, line: 1, column: 1 };
+}
+
+function (input: *scanner) position_now() -> position {
+    return position{ offset: input.offset, line: input.line, column: input.column };
+}
+
+function (input: *scanner) peek(distance: i64) -> i64 {
+    return string::byte_at(input.source, input.offset + distance);
+}
+
+function (input: *scanner) take() -> i64 {
+    val c = input.peek(0);
+    if (c < 0) { return c; }
+    input.offset = input.offset + 1;
+    if (c == 10) {
+        input.line = input.line + 1;
+        input.column = 1;
+    } else {
+        input.column = input.column + 1;
+    }
+    return c;
+}
+
+function is_digit(c: i64) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+function is_letter(c: i64) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+}
+
+function word_kind(word: string) -> kind {
+    switch (word) {
+        case "as": return kind::kw_as;
+        case "bool": return kind::kw_bool;
+        case "break": return kind::kw_break;
+        case "case": return kind::kw_case;
+        case "continue": return kind::kw_continue;
+        case "default": return kind::kw_default;
+        case "defer": return kind::kw_defer;
+        case "else": return kind::kw_else;
+        case "enum": return kind::kw_enum;
+        case "f32": return kind::kw_f32;
+        case "f64": return kind::kw_f64;
+        case "false": return kind::kw_false;
+        case "for": return kind::kw_for;
+        case "function": return kind::kw_function;
+        case "i16": return kind::kw_i16;
+        case "i32": return kind::kw_i32;
+        case "i64": return kind::kw_i64;
+        case "i8": return kind::kw_i8;
+        case "if": return kind::kw_if;
+        case "import": return kind::kw_import;
+        case "in": return kind::kw_in;
+        case "interface": return kind::kw_interface;
+        case "null": return kind::kw_null;
+        case "panic": return kind::kw_panic;
+        case "private": return kind::kw_private;
+        case "return": return kind::kw_return;
+        case "spawn": return kind::kw_spawn;
+        case "step": return kind::kw_step;
+        case "struct": return kind::kw_struct;
+        case "switch": return kind::kw_switch;
+        case "syscall": return kind::kw_syscall;
+        case "true": return kind::kw_true;
+        case "u16": return kind::kw_u16;
+        case "u32": return kind::kw_u32;
+        case "u64": return kind::kw_u64;
+        case "u8": return kind::kw_u8;
+        case "union": return kind::kw_union;
+        case "unsafe": return kind::kw_unsafe;
+        case "val": return kind::kw_val;
+        case "var": return kind::kw_var;
+        case "void": return kind::kw_void;
+        case "while": return kind::kw_while;
+        default: return kind::identifier;
+    }
+}
+
+function (item: token) lexeme(source: string) -> string {
+    return string::slice(source, item.start.offset, item.end.offset);
+}
+
+function (input: *scanner) emit(category: kind, start: position) -> result<token, diagnostic> {
+    return result<token, diagnostic>::ok(token{ category: category, start: start, end: input.position_now() });
+}
+
+function (input: *scanner) fail(start: position, message: string) -> result<token, diagnostic> {
+    return result<token, diagnostic>::error(diagnostic{ start: start, end: input.position_now(), message: message });
+}
+
+function (input: *scanner) digits(begin: i64) -> bool {
+    while (is_digit(input.peek(0))) {
+        input.take();
+        if (input.offset - begin > 512) { return false; }
+    }
+    return true;
+}
+
+function (input: *scanner) number(start: position) -> result<token, diagnostic> {
+    if (!input.digits(start.offset)) {
+        return input.fail(start, "numeric literal too long");
+    }
+    var floating = false;
+    if (input.peek(0) == 46 && is_digit(input.peek(1))) {
+        floating = true;
+        input.take();
+        if (!input.digits(start.offset)) {
+            return input.fail(start, "numeric literal too long");
+        }
+    }
+    if (input.peek(0) == 69 || input.peek(0) == 101) {
+        floating = true;
+        input.take();
+        if (input.offset - start.offset >= 512) {
+            return input.fail(start, "numeric literal too long");
+        }
+        if (input.peek(0) == 43 || input.peek(0) == 45) { input.take(); }
+        if (!is_digit(input.peek(0))) {
+            if (input.peek(0) >= 0) { input.take(); }
+            return input.fail(start, "exponent needs digits");
+        }
+        if (!input.digits(start.offset)) {
+            return input.fail(start, "numeric literal too long");
+        }
+    }
+    if (floating) { return input.emit(kind::decimal, start); }
+    if (input.peek(0) == 117) {
+        input.take();
+        return input.fail(start, "declare an unsigned integer with an explicit type");
+    }
+
+    u64 limit = 18446744073709551615;
+    u64 value = 0;
+    for (i64 i in start.offset..input.offset) {
+        u64 digit = string::byte_at(input.source, i) - 48;
+        if (value > (limit - digit) / 10) {
+            return input.fail(start, "integer literal out of u64 range");
+        }
+        value = value * 10 + digit;
+    }
+    return result<token, diagnostic>::ok(token{
+        category: kind::integer, start: start, end: input.position_now(), integer_value: value
+    });
+}
+
+function escape_byte(code: i64) -> i64 {
+    switch (code) {
+        case 110: return 10; // n
+        case 116: return 9;  // t
+        case 114: return 13; // r
+        case 48: return 0;   // 0
+        case 34, 92: return code;
+        default: return 0 - 1;
+    }
+}
+
+function (input: *scanner) quoted_text(start: position) -> result<token, diagnostic> {
+    var length = 0;
+    val begin = input.offset;
+    var decoded: *u8 = null;
+    while (true) {
+        var c = input.take();
+        if (c < 0) { return input.fail(start, "expected closing quote"); }
+        if (c == 34) {
+            var content = string::slice(input.source, begin, input.offset - 1);
+            if (decoded != null) {
+                unsafe { content = string::from_bytes(decoded, length); }
+            }
+            return result<token, diagnostic>::ok(token{
+                category: kind::quoted, start: start, end: input.position_now(), string_value: content
+            });
+        }
+        if (c == 92) {
+            c = escape_byte(input.take());
+            if (c < 0) { return input.fail(start, "unknown escape"); }
+            if (decoded == null) {
+                unsafe {
+                    decoded = alloc<u8>(512);
+                    for (i64 index in 0..length) {
+                        decoded[index] = string::byte_at(input.source, begin + index);
+                    }
+                }
+            }
+        }
+        if (length == 512) { return input.fail(start, "string too long"); }
+        if (decoded != null) {
+            unsafe { decoded[length] = c; }
+        }
+        length = length + 1;
+    }
+}
+
+function (input: *scanner) next() -> result<token, diagnostic> {
+    if (input.offset == 0 && input.peek(0) == 239 && input.peek(1) == 187 && input.peek(2) == 191) {
+        input.take();
+        input.take();
+        input.take();
+    }
+    while (true) {
+        val start = input.position_now();
+        val c = input.take();
+        if (c < 0) { return input.emit(kind::eof, start); }
+        switch (c) {
+            case 32, 9, 10, 13, 12: continue;
+            case 47:
+                if (input.peek(0) == 47) {
+                    while (input.peek(0) >= 0 && input.peek(0) != 10) { input.take(); }
+                    continue;
+                }
+                if (input.peek(0) == 42) {
+                    input.take();
+                    while (input.peek(0) != 42 || input.peek(1) != 47) {
+                        if (input.take() < 0) { return input.fail(start, "unterminated comment"); }
+                    }
+                    input.take();
+                    input.take();
+                    continue;
+                }
+        }
+        if (is_letter(c)) {
+            while (is_letter(input.peek(0)) || is_digit(input.peek(0))) {
+                input.take();
+                if (input.offset - start.offset >= 512) {
+                    return input.fail(start, "identifier is too long");
+                }
+            }
+            val word = string::slice(input.source, start.offset, input.offset);
+            return input.emit(word_kind(word), start);
+        }
+        if (is_digit(c)) { return input.number(start); }
+        if (c == 34) { return input.quoted_text(start); }
+        val first = string::slice(input.source, start.offset, input.offset);
+        val following = input.peek(0);
+        switch (first) {
+            case "|":
+                if (input.take() != 124) { return input.fail(start, "expected ||"); }
+                return input.emit(kind::or_op, start);
+            case "+": return input.emit(kind::plus, start);
+            case "-":
+                if (following == 62) {
+                    input.take();
+                    return input.emit(kind::arrow, start);
+                }
+                return input.emit(kind::minus, start);
+            case "*": return input.emit(kind::star, start);
+            case "/": return input.emit(kind::slash, start);
+            case "%": return input.emit(kind::percent, start);
+            case "<":
+                if (following == 61) {
+                    input.take();
+                    return input.emit(kind::le, start);
+                }
+                return input.emit(kind::lt, start);
+            case ">":
+                if (following == 61) {
+                    input.take();
+                    return input.emit(kind::ge, start);
+                }
+                return input.emit(kind::gt, start);
+            case "=":
+                if (following == 61) {
+                    input.take();
+                    return input.emit(kind::eq, start);
+                }
+                return input.emit(kind::assign, start);
+            case ";": return input.emit(kind::semi, start);
+            case "{": return input.emit(kind::lbrace, start);
+            case "}": return input.emit(kind::rbrace, start);
+            case "(": return input.emit(kind::lparen, start);
+            case ")": return input.emit(kind::rparen, start);
+            case "[": return input.emit(kind::lbrack, start);
+            case "]": return input.emit(kind::rbrack, start);
+            case ",": return input.emit(kind::comma, start);
+            case ":":
+                if (following == 58) {
+                    input.take();
+                    return input.emit(kind::scope, start);
+                }
+                return input.emit(kind::colon, start);
+            case "&":
+                if (following == 38) {
+                    input.take();
+                    return input.emit(kind::and_op, start);
+                }
+                return input.emit(kind::amper, start);
+            case "!":
+                if (following == 61) {
+                    input.take();
+                    return input.emit(kind::ne, start);
+                }
+                return input.emit(kind::not, start);
+            case ".":
+                if (following == 46) {
+                    input.take();
+                    return input.emit(kind::dotdot, start);
+                }
+                return input.emit(kind::dot, start);
+            default: return input.fail(start, "bad character");
+        }
+    }
+}
+
+function scan(source: string) -> result<*vector::vector<token>, diagnostic> {
+    val input = start_scan(source);
+    val tokens = vector::new<token>();
+    while (true) {
+        val step_result = input.next();
+        if (step_result.is_error) {
+            return result<*vector::vector<token>, diagnostic>::error(step_result.error);
+        }
+        val item = step_result.ok;
+        tokens.append(item);
+        if (item.category == kind::eof) {
+            return result<*vector::vector<token>, diagnostic>::ok(tokens);
+        }
+    }
+}

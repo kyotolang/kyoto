@@ -1,15 +1,13 @@
-#include <windows.h>
-#include <fcntl.h>
-#include <io.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
 #include <process.h>
-#include <stdio.h>
-#include <wchar.h>
+
+#define KYOTO_HOST_IMPLEMENTATION
+#include "host.h"
 #include <internal/util/util.h>
 
-#undef PATH_MAX
-#define PATH_MAX 4096
-
-static wchar_t *wide_string(const char *text)
+wchar_t *wide_string(const char *text)
 {
     int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
     wchar_t *wide = size ? malloc((size_t)size * sizeof(*wide)) : NULL;
@@ -18,7 +16,7 @@ static wchar_t *wide_string(const char *text)
     return wide;
 }
 
-static char *utf8_string(const wchar_t *wide, char *text, int capacity)
+char *utf8_string(const wchar_t *wide, char *text, int capacity)
 {
     if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, text, capacity, NULL, NULL))
     {
@@ -38,7 +36,7 @@ static char *windows_path(const wchar_t *wide, char *path)
     return path;
 }
 
-static char *realpath(const char *source, char *path)
+char *realpath(const char *source, char *path)
 {
     wchar_t *wide = wide_string(source);
     HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -65,14 +63,14 @@ static char *realpath(const char *source, char *path)
     return windows_path(resolved + 4, path);
 }
 
-static char *executable_path(char *path)
+char *executable_path(char *path)
 {
     wchar_t wide[PATH_MAX];
     DWORD length = GetModuleFileNameW(NULL, wide, PATH_MAX);
     return length && length < PATH_MAX ? windows_path(wide, path) : NULL;
 }
 
-static FILE *host_fopen(const char *path, const char *mode)
+FILE *host_fopen(const char *path, const char *mode)
 {
     wchar_t *wide = wide_string(path);
     FILE *file = _wfopen(wide, *mode == 'r' ? L"rb" : L"wb");
@@ -80,7 +78,7 @@ static FILE *host_fopen(const char *path, const char *mode)
     return file;
 }
 
-static int host_remove(const char *path)
+int host_remove(const char *path)
 {
     wchar_t *wide = wide_string(path);
     int status = _wremove(wide);
@@ -88,7 +86,7 @@ static int host_remove(const char *path)
     return status;
 }
 
-static void host_temp_dir(char *path)
+void host_temp_dir(char *path)
 {
     wchar_t base[MAX_PATH], directory[MAX_PATH];
     DWORD length = GetTempPathW(MAX_PATH, base);
@@ -98,14 +96,14 @@ static void host_temp_dir(char *path)
         fatalf("cannot create a Windows temporary directory\n");
 }
 
-static void host_remove_dir(const char *path)
+void host_remove_dir(const char *path)
 {
     wchar_t *wide = wide_string(path);
     RemoveDirectoryW(wide);
     free(wide);
 }
 
-static char *host_getenv(const char *name)
+char *host_getenv(const char *name)
 {
     wchar_t *wide = wide_string(name);
     const wchar_t *value = _wgetenv(wide);
@@ -148,7 +146,7 @@ static wchar_t *quoted_argument(const char *argument)
     return quoted;
 }
 
-static int host_run(char *const args[])
+int host_run(char *const args[])
 {
     int count = 0;
     while (args[count])
@@ -165,7 +163,7 @@ static int host_run(char *const args[])
     return (int)code;
 }
 
-static int host_run_captured(char *const args[], FILE *capture)
+int host_run_captured(char *const args[], FILE *capture)
 {
     HANDLE output, self = GetCurrentProcess();
     if (!DuplicateHandle(self, (HANDLE)_get_osfhandle(_fileno(capture)), self,
@@ -221,7 +219,3 @@ static int host_run_captured(char *const args[], FILE *capture)
     CloseHandle(process.hProcess);
     return (int)status;
 }
-
-#define fopen host_fopen
-#define remove host_remove
-#define getenv host_getenv

@@ -1,0 +1,49 @@
+import std::io;
+import std::string;
+import std::testing;
+
+struct problem { info: string; }
+
+function (p: problem) to_string() -> string {
+    return string::concat("problem: ", p.info);
+}
+
+function render<T: stringable>(value: T) -> string {
+    return value.to_string();
+}
+
+function display(value: stringable) -> string {
+    return value.to_string();
+}
+
+function keep<T: stringable>(value: T) -> T {
+    return value;
+}
+
+function main() {
+    val good = result<i64, string>::ok(42);
+    val bad = result<i64, string>::error("bad input");
+    val missing = option<i64>::none();
+    val present = option<i64>::some(81);
+    testing::assert_eq("ok(42)", good.to_string());
+    testing::assert_eq("error(bad input)", display(bad));
+    testing::assert_eq("none", render(missing));
+    testing::assert_eq("some(81)", display(present));
+    val nested = result<option<i64>, string>::ok(present);
+    testing::assert_eq("ok(some(81))", render(nested));
+    val custom = result<i64, problem>::error(problem{ info: "file" });
+    testing::assert_eq("error(problem: file)", display(custom));
+    val kept = keep(present);
+    testing::assert_eq(present.some, kept.some);
+    val boxed: stringable = present;
+    val wrapped = option<stringable>::some(boxed);
+    testing::assert_eq("some(some(81))", wrapped.to_string());
+    io::print(good);
+    io::print(" ");
+    io::println(bad);
+    io::print(missing);
+    io::print(" ");
+    io::println(present);
+    io::println(nested);
+    io::println(custom);
+}
