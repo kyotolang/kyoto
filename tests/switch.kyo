@@ -1,0 +1,88 @@
+import std::testing;
+import std::string;
+
+enum mode { cold, warm, hot }
+var calls = 0;
+
+function read_mode() -> mode {
+    calls = calls + 1;
+    return mode::warm;
+}
+
+function classify(value: mode) -> string {
+    switch (value) {
+        case mode::cold: return "cold";
+        case mode::warm, mode::hot: return "warm or hot";
+    }
+}
+
+function describe(text: string) -> i64 {
+    switch (text) {
+        default: return 0;
+        case "a\0b": return 1;
+        case "a\0c", "hello": return 2;
+    }
+}
+
+function wide(value: u64) -> bool {
+    switch (value) {
+        case 18446744073709551615: return true;
+        default: return false;
+    }
+}
+
+function flag(value: bool) -> i64 {
+    switch (value) {
+        case true: return 5;
+        case false: return 6;
+    }
+}
+
+function main() {
+    testing::assert_eq("warm or hot", classify(read_mode()));
+    switch (read_mode()) {
+        case mode::cold: panic("wrong arm");
+        case mode::warm: break;
+        default: panic("unexpected default");
+    }
+    testing::assert_eq(2, calls);
+    testing::assert_eq(1, describe(string::concat("a\0", "b")));
+    testing::assert_eq(2, describe("a\0c"));
+    testing::assert_eq(0, describe(""));
+    testing::assert_eq(5, flag(true));
+    testing::assert_eq(6, flag(false));
+    u64 maximum = 18446744073709551615;
+    testing::assert(wide(maximum), "u64 case");
+    var hits = 0;
+    switch (read_mode()) {
+        case mode::cold: hits = 1;
+        case mode::warm: hits = 2;
+        case mode::hot: hits = 3;
+    }
+    testing::assert_eq(3, calls);
+    testing::assert_eq(2, hits);
+    switch (hits) {
+        case 9: hits = 0;
+    }
+    testing::assert_eq(2, hits);
+    var total = 0;
+    for (i64 i in 0..5) {
+        switch (i) {
+            case 0, 1: continue;
+            case 2:
+                val amount = 10;
+                total = total + amount;
+                break;
+            case 3:
+                val amount = 20;
+                total = total + amount;
+            default:
+                switch (i - 5) {
+                    case -1: total = total + 100;
+                    default: panic("wrong nested arm");
+                }
+        }
+        total = total + 1;
+    }
+    testing::assert_eq(133, total);
+}

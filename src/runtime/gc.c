@@ -1,21 +1,34 @@
 #include <stddef.h>
 #include <stdint.h>
+#include <internal/ast/node.h>
 
 #ifdef _WIN32
+int _fltused;
 __declspec(dllimport) void *VirtualAlloc(void *, size_t, unsigned long, unsigned long);
 __declspec(dllimport) int VirtualFree(void *, size_t, unsigned long);
 __declspec(dllimport) void *GetStdHandle(unsigned long);
+__declspec(dllimport) unsigned long GetLastError(void);
+__declspec(dllimport) int ReadFile(void *, void *, unsigned long, unsigned long *, void *);
 __declspec(dllimport) int WriteFile(void *, const void *, unsigned long, unsigned long *, void *);
 __declspec(dllimport) const uint16_t *GetCommandLineW(void);
 __declspec(dllimport) __attribute__((noreturn)) void ExitProcess(unsigned int);
 __declspec(dllimport) void *CreateThread(void *, size_t, unsigned long (*)(void *), void *, unsigned long, unsigned long *);
 __declspec(dllimport) int CloseHandle(void *);
 __declspec(dllimport) void Sleep(unsigned long);
+__declspec(dllimport) unsigned long GetActiveProcessorCount(unsigned short);
+__declspec(dllimport) void *CreateEventW(void *, int, int, const uint16_t *);
+__declspec(dllimport) int SetEvent(void *);
+__declspec(dllimport) unsigned long WaitForSingleObject(void *, unsigned long);
+__declspec(dllimport) void *ConvertThreadToFiberEx(void *, unsigned long);
+__declspec(dllimport) int ConvertFiberToThread(void);
+__declspec(dllimport) void *CreateFiberEx(size_t, size_t, unsigned long, void (*)(void *), void *);
+__declspec(dllimport) void SwitchToFiber(void *);
+__declspec(dllimport) void DeleteFiber(void *);
 __declspec(dllimport) unsigned long TlsAlloc(void);
 __declspec(dllimport) void *TlsGetValue(unsigned long);
 __declspec(dllimport) int TlsSetValue(unsigned long, void *);
 __declspec(dllimport) void GetCurrentThreadStackLimits(uintptr_t *, uintptr_t *);
-// The bootstrap uses SysV internally. Clang bridges calls to imported Win32 functions.
+// HACKHACK: just pray that Clang bridges calls to imported Win32 functions.
 #define KYOTO_ABI __attribute__((sysv_abi))
 #define ROOT_ATTRIBUTE
 #else
@@ -23,8 +36,8 @@ __declspec(dllimport) void GetCurrentThreadStackLimits(uintptr_t *, uintptr_t *)
 #define ROOT_ATTRIBUTE __attribute__((weak))
 #endif
 
-// Bootstrap collector for parallel x86-64 Kyoto programs.
-// Heap objects never move; possible pointer-shaped integers can retain garbage.
+// bootstrap collector for parallel x86-64 programs.
+// heap objects will never move hence possible pointer-ish integers can retain garbage
 struct object
 {
     struct object *next;
@@ -42,16 +55,65 @@ extern uintptr_t *__kyoto_global_roots_end[] ROOT_ATTRIBUTE;
 
 typedef KYOTO_ABI void (*cleanup_fn)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 
+static KYOTO_ABI __attribute__((naked, noinline)) void invoke(cleanup_fn call, const uintptr_t *args, size_t count)
+{
+    __asm__ volatile(
+        "pushq %rbp\n\tmovq %rsp, %rbp\n\tmovq %rdi, %rax\n\tmovq %rsi, %r11\n\t"
+        "cmpq $6, %rdx\n\tjbe 2f\n\ttestb $1, %dl\n\tjz 1f\n\tsubq $8, %rsp\n\t"
+        "1: decq %rdx\n\tpushq (%r11,%rdx,8)\n\tcmpq $6, %rdx\n\tja 1b\n\t"
+        "2: movq (%r11), %rdi\n\tmovq 8(%r11), %rsi\n\tmovq 16(%r11), %rdx\n\t"
+        "movq 24(%r11), %rcx\n\tmovq 32(%r11), %r8\n\tmovq 40(%r11), %r9\n\t"
+        "call *%rax\n\tleave\n\tret");
+}
+
+static KYOTO_ABI const struct kyoto_string *call_protected(cleanup_fn handler, const uintptr_t *values, size_t count);
+
 struct coroutine
 {
-    struct coroutine *self;
+    uint64_t id;
     uintptr_t stack_top;
-    uintptr_t stack_bottom; // Nonzero while parked for GC.
+    uintptr_t stack_bottom; // nonzero while parked for GC.
+    uintptr_t suspended_at;
     struct kyoto_frame *frame;
+    struct panic_boundary *recovery;
     struct coroutine *next;
+    struct coroutine **live_link;
+    struct coroutine *next_ready;
+    struct coroutine *next_waiting;
+    const int64_t *wait_address;
+    int64_t wait_value;
     cleanup_fn call;
-    uintptr_t args[6];
+    int recover_panic;
+    int subscribed, closing;
+    struct panic_event *event;
+    size_t count;
+    uintptr_t args[MAX_PARAMS];
     int started;
+    int waiting;
+    unsigned int budget;
+    void *fiber;
+#ifndef _WIN32
+    void *mapping;
+#endif
+};
+
+struct signal
+{
+#ifdef _WIN32
+    void *event;
+#else
+    int generation;
+#endif
+};
+
+struct worker
+{
+    struct worker *self;
+    struct coroutine *task;
+    struct worker *next, *next_idle;
+    struct signal wake;
+    void *fiber;
+    int waiting;
 #ifdef _WIN32
     void *handle;
 #else
@@ -60,11 +122,43 @@ struct coroutine
 #endif
 };
 
-static struct coroutine main_coroutine = { .self = &main_coroutine, .started = 1 };
+static struct coroutine main_coroutine = { .id = 1, .started = 1 };
+static uint64_t last_coroutine_id = 1;
+static struct worker main_worker = { .self = &main_worker, .task = &main_coroutine };
 static struct coroutine *live = &main_coroutine;
-static struct coroutine *retired;
+static struct coroutine *ready, **ready_tail = &ready, *free_tasks;
+static struct worker *workers, *idle;
+static struct signal drained;
+struct kyoto_string
+{
+    const char *data;
+    int64_t size;
+};
+
+struct panic_event
+{
+    // The first three words match the built-in panic_event layout.
+    const struct kyoto_string *message;
+    const struct kyoto_string *stack_trace;
+    uint64_t coroutine_id;
+    struct panic_event *next;
+    struct kyoto_string trace;
+    char bytes[];
+};
+static struct panic_event *events, **events_tail = &events;
+static struct coroutine *listeners, **listeners_tail = &listeners;
+static size_t subscriptions, running_tasks, parked_listeners;
+static int draining;
+static void wake_waiter(struct coroutine *task);
+static void report_unread(void);
+// The main thread runs main directly. Blocked and idle workers do not consume a pool slot.
+static unsigned int worker_limit, active_workers;
+static int stopping, main_wait_initialized;
 static int runtime_lock;
-int __kyoto_gc_requested;
+enum { GC_REQUESTED = 1, WORK_READY = 2, SLICE_CHECKS = 1024 };
+int __kyoto_poll_flags;
+
+static void provision_worker(void);
 
 #ifdef _WIN32
 static unsigned long task_slot;
@@ -98,27 +192,34 @@ static void unlock_runtime(void)
     __atomic_store_n(&runtime_lock, 0, __ATOMIC_RELEASE);
 }
 
-static struct coroutine *current(void)
+static struct worker *current_worker(void)
 {
 #ifdef _WIN32
     return TlsGetValue(task_slot);
 #else
-    struct coroutine *task;
-    __asm__ volatile("movq %%gs:0, %0" : "=r"(task));
-    return task;
+    struct worker *worker;
+    __asm__ volatile("movq %%gs:0, %0" : "=r"(worker));
+    return worker;
 #endif
 }
+
+static struct coroutine *current(void) { return current_worker()->task; }
 
 static void block_thread(struct coroutine *task, const void *bottom)
 {
     lock_runtime();
     task->stack_bottom = (uintptr_t)bottom;
+    if (task != &main_coroutine)
+    {
+        active_workers--;
+        provision_worker();
+    }
     unlock_runtime();
 }
 
 static void resume_thread_locked(struct coroutine *task)
 {
-    while (__atomic_load_n(&__kyoto_gc_requested, __ATOMIC_RELAXED))
+    while (__atomic_load_n(&__kyoto_poll_flags, __ATOMIC_RELAXED) & GC_REQUESTED)
     {
         unlock_runtime();
         yield_thread();
@@ -131,6 +232,8 @@ static void resume_thread(struct coroutine *task)
 {
     lock_runtime();
     resume_thread_locked(task);
+    if (task != &main_coroutine)
+        active_workers++;
     unlock_runtime();
 }
 
@@ -153,6 +256,32 @@ static int64_t write_bytes(int64_t stream, const void *data, int64_t length)
 #endif
 }
 
+KYOTO_ABI int64_t kyoto_io_read(int64_t stream, void *data, int64_t length)
+{
+    if (stream != 0 || length < 0)
+        return -1;
+    uintptr_t roots[6];
+    save_thread_roots(roots);
+    roots[5] = (uintptr_t)data;
+    struct coroutine *task = current();
+    block_thread(task, roots);
+#ifdef _WIN32
+    unsigned long received;
+    unsigned long count = length > UINT32_MAX ? UINT32_MAX : (unsigned long)length;
+    int success = ReadFile(GetStdHandle((unsigned long)-10), data, count, &received, NULL);
+    int64_t result = success ? (int64_t)received : (GetLastError() == 109 ? 0 : -1); // ERROR_BROKEN_PIPE
+#else
+    long result;
+    do
+    {
+        __asm__ volatile("syscall" : "=a"(result) : "0"(0L), "D"(stream), "S"(data), "d"(length)
+                         : "rcx", "r11", "memory");
+    } while (result == -4); // EINTR
+#endif
+    resume_thread(task);
+    return result;
+}
+
 KYOTO_ABI int64_t kyoto_io_write(int64_t stream, const void *data, int64_t length)
 {
     uintptr_t roots[6];
@@ -172,13 +301,16 @@ KYOTO_ABI int64_t kyoto_syscall(const uintptr_t *args, size_t count)
     save_thread_roots(roots);
     struct coroutine *task = current();
     block_thread(task, roots);
-    register long result __asm__("rax") = args[count];
-    register long arg4 __asm__("r10") = count > 3 ? args[count - 4] : 0;
-    register long arg5 __asm__("r8") = count > 4 ? args[count - 5] : 0;
-    register long arg6 __asm__("r9") = count > 5 ? args[count - 6] : 0;
-    __asm__ volatile("syscall" : "+a"(result)
-                     : "D"(count > 0 ? args[count - 1] : 0), "S"(count > 1 ? args[count - 2] : 0),
-                       "d"(count > 2 ? args[count - 3] : 0), "r"(arg4), "r"(arg5), "r"(arg6)
+    uintptr_t values[6];
+    for (size_t i = 0; i < 6; i++)
+        values[i] = i < count ? args[count - 1 - i] : 0;
+    register uintptr_t arg4 __asm__("r10") = values[3];
+    register uintptr_t arg5 __asm__("r8") = values[4];
+    register uintptr_t arg6 __asm__("r9") = values[5];
+    int64_t result;
+    __asm__ volatile("syscall" : "=a"(result)
+                     : "0"(args[count]), "D"(values[0]), "S"(values[1]), "d"(values[2]),
+                       "r"(arg4), "r"(arg5), "r"(arg6)
                      : "rcx", "r11", "memory");
     resume_thread(task);
     return result;
@@ -243,8 +375,14 @@ static void unmap_pages(void *address, size_t size)
 #endif
 }
 
+// Conservative scans visit every word of source buffers. Discard words
+// outside the current heap before looking up a possible interior pointer.
+static uintptr_t heap_low, heap_high;
+
 static void mark(uintptr_t candidate)
 {
+    if (candidate < heap_low || candidate >= heap_high)
+        return;
     for (struct object *item = objects; item; item = item->next)
     {
         uintptr_t begin = (uintptr_t)item->data;
@@ -259,14 +397,14 @@ static void mark(uintptr_t candidate)
     }
 }
 
-static void set_current(struct coroutine *task)
+static void set_current_worker(struct worker *worker)
 {
 #ifdef _WIN32
-    if (!TlsSetValue(task_slot, task))
+    if (!TlsSetValue(task_slot, worker))
         out_of_memory();
 #else
     register long result __asm__("rax") = 158; // arch_prctl
-    __asm__ volatile("syscall" : "+a"(result) : "D"(0x1001L), "S"(task)
+    __asm__ volatile("syscall" : "+a"(result) : "D"(0x1001L), "S"(worker)
                      : "rcx", "r11", "memory"); // ARCH_SET_GS
     if (result)
         out_of_memory();
@@ -280,16 +418,16 @@ KYOTO_ABI void gc_init(void *top)
     if (task_slot == UINT32_MAX)
         out_of_memory();
 #endif
-    set_current(&main_coroutine);
+    set_current_worker(&main_worker);
     stack_top = (uintptr_t)top;
     main_coroutine.stack_top = stack_top;
 }
 
-// The lock protects the heap and each thread's published stack bounds.
+// Definitely not the best pile of code I've made in my life.
 static void collect_locked(struct coroutine *collector, const void *bottom)
 {
     collector->stack_bottom = (uintptr_t)bottom;
-    __atomic_store_n(&__kyoto_gc_requested, 1, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&__kyoto_poll_flags, GC_REQUESTED, __ATOMIC_RELEASE);
     for (;;)
     {
         struct coroutine *task = live;
@@ -303,14 +441,26 @@ static void collect_locked(struct coroutine *collector, const void *bottom)
     }
 
     allocation_requests = 0;
+    heap_low = UINTPTR_MAX;
+    heap_high = 0;
+    for (struct object *item = objects; item; item = item->next)
+    {
+        uintptr_t begin = (uintptr_t)item->data;
+        if (begin < heap_low)
+            heap_low = begin;
+        if (begin + item->size > heap_high)
+            heap_high = begin + item->size;
+    }
 #ifndef _WIN32
     if (__kyoto_global_roots_start && __kyoto_global_roots_end)
 #endif
         for (uintptr_t **root = __kyoto_global_roots_start; root < __kyoto_global_roots_end; root++)
             mark(**root);
+    mark((uintptr_t)events);
     for (struct coroutine *task = live; task; task = task->next)
     {
-        for (int i = 0; i < 6; i++)
+        mark((uintptr_t)task->event);
+        for (size_t i = 0; i < task->count; i++)
             mark(task->args[i]);
         for (uintptr_t p = task->stack_bottom; p && p + sizeof(uintptr_t) <= task->stack_top; p += sizeof(uintptr_t))
             mark(*(uintptr_t *)p);
@@ -333,17 +483,34 @@ static void collect_locked(struct coroutine *collector, const void *bottom)
         }
     }
     collector->stack_bottom = 0;
-    __atomic_store_n(&__kyoto_gc_requested, 0, __ATOMIC_RELEASE);
+    __atomic_fetch_and(&__kyoto_poll_flags, ~GC_REQUESTED, __ATOMIC_RELEASE);
 }
+
+static void switch_to_scheduler(struct worker *worker);
 
 KYOTO_ABI void kyoto_poll(void)
 {
+    struct worker *worker = current_worker();
+    struct coroutine *task = worker->task;
+    int flags = __atomic_load_n(&__kyoto_poll_flags, __ATOMIC_ACQUIRE);
+    if (!(flags & GC_REQUESTED) &&
+        (!(flags & WORK_READY) || task == &main_coroutine || --task->budget))
+        return;
+
     uintptr_t roots[5];
     save_thread_roots(roots);
-    struct coroutine *task = current();
     lock_runtime();
     task->stack_bottom = (uintptr_t)roots;
     resume_thread_locked(task);
+    if (task != &main_coroutine && !task->budget && ready)
+    {
+        task->suspended_at = (uintptr_t)roots;
+        unlock_runtime();
+        switch_to_scheduler(worker);
+        return;
+    }
+    if (!task->budget)
+        task->budget = SLICE_CHECKS;
     unlock_runtime();
 }
 
@@ -353,7 +520,7 @@ KYOTO_ABI void gc_collect(void)
     save_thread_roots(roots);
     struct coroutine *task = current();
     lock_runtime();
-    if (__atomic_load_n(&__kyoto_gc_requested, __ATOMIC_RELAXED))
+    if (__atomic_load_n(&__kyoto_poll_flags, __ATOMIC_RELAXED) & GC_REQUESTED)
     {
         task->stack_bottom = (uintptr_t)roots;
         resume_thread_locked(task);
@@ -440,10 +607,11 @@ struct cleanup
 {
     struct cleanup *next;
     cleanup_fn call;
-    uintptr_t args[6];
+    size_t count;
+    uintptr_t args[];
 };
 
-// The compiler links one of these records into the stack for each Kyoto call.
+// The compiler links one of these records into the stack for each call
 struct kyoto_frame
 {
     struct kyoto_frame *previous;
@@ -458,151 +626,587 @@ KYOTO_ABI void kyoto_enter(struct kyoto_frame *frame, const char *name)
     frame->cleanups = NULL;
     frame->name = name;
     task->frame = frame;
-    if (__atomic_load_n(&__kyoto_gc_requested, __ATOMIC_ACQUIRE))
+    if (__atomic_load_n(&__kyoto_poll_flags, __ATOMIC_ACQUIRE))
         kyoto_poll();
 }
 
-#ifndef _WIN32
 enum { COROUTINE_STACK = 1024 * 1024, STACK_GUARD = 4096 };
+#ifdef _WIN32
+enum { FLOAT_SWITCH = 1 };
 #endif
 
-// On Linux the kernel clears tid when it has finished using the thread stack.
-static void reap_threads(void)
-{
-    struct coroutine **link = &retired;
-    while (*link)
-    {
-        struct coroutine *task = *link;
 #ifndef _WIN32
-        if (__atomic_load_n(&task->tid, __ATOMIC_ACQUIRE))
-        {
-            link = &task->next;
-            continue;
-        }
-        unmap_pages(task->mapping, COROUTINE_STACK + STACK_GUARD);
-#else
-        CloseHandle(task->handle);
+static long futex(int *address, long operation, int value)
+{
+    register long result __asm__("rax") = 202;
+    register long timeout __asm__("r10") = 0;
+    __asm__ volatile("syscall" : "+a"(result)
+                     : "D"(address), "S"(operation), "d"((long)value), "r"(timeout)
+                     : "rcx", "r11", "memory");
+    return result;
+}
 #endif
-        *link = task->next;
-        unmap_pages(task, sizeof(*task));
-    }
+
+static void init_signal(struct signal *signal)
+{
+#ifdef _WIN32
+    signal->event = CreateEventW(NULL, 0, 0, NULL);
+    if (!signal->event)
+        out_of_memory();
+#else
+    signal->generation = 0;
+#endif
+}
+
+// this should make both the predicate and notification use the runtime lock
+static void notify(struct signal *signal)
+{
+#ifdef _WIN32
+    SetEvent(signal->event);
+#else
+    __atomic_add_fetch(&signal->generation, 1, __ATOMIC_RELAXED);
+    futex(&signal->generation, 129, 1); // FUTEX_WAKE_PRIVATE
+#endif
+}
+
+static void wait_signal(struct signal *signal)
+{
+#ifndef _WIN32
+    int expected = __atomic_load_n(&signal->generation, __ATOMIC_RELAXED);
+#endif
+    unlock_runtime();
+#ifdef _WIN32
+    WaitForSingleObject(signal->event, UINT32_MAX);
+#else
+    futex(&signal->generation, 128, expected); // FUTEX_WAIT_PRIVATE
+#endif
+    lock_runtime();
+}
+
+static unsigned int processor_count(void)
+{
+#ifdef _WIN32
+    unsigned int count = GetActiveProcessorCount(0xffff);
+#else
+    unsigned char mask[1024];
+    register long size __asm__("rax") = 204; // sched_getaffinity
+    __asm__ volatile("syscall" : "+a"(size) : "D"(0L), "S"(sizeof(mask)), "d"(mask)
+                     : "rcx", "r11", "memory");
+    unsigned int count = 0;
+    for (long i = 0; i < size; i++)
+        for (unsigned int bits = mask[i]; bits; bits &= bits - 1)
+            count++;
+#endif
+    return count ? count : 1;
+}
+
+#ifndef _WIN32
+static void *allocate_stack(void)
+{
+    void *mapping = map_pages(COROUTINE_STACK + STACK_GUARD);
+    if (!mapping)
+        out_of_memory();
+    register long protect __asm__("rax") = 10; // mprotect
+    __asm__ volatile("syscall" : "+a"(protect)
+                     : "D"(mapping), "S"((long)STACK_GUARD), "d"(0L)
+                     : "rcx", "r11", "memory");
+    if (protect != 0)
+        out_of_memory();
+    return mapping;
+}
+
+static __attribute__((naked, noinline)) void switch_stack(void **previous, void *next)
+{
+    __asm__ volatile(
+        "pushq %rbp\n\tpushq %rbx\n\tpushq %r12\n\tpushq %r13\n\tpushq %r14\n\tpushq %r15\n\t"
+        "subq $8, %rsp\n\tstmxcsr (%rsp)\n\tfnstcw 4(%rsp)\n\t"
+        "movq %rsp, (%rdi)\n\tmovq %rsi, %rsp\n\t"
+        "ldmxcsr (%rsp)\n\tfldcw 4(%rsp)\n\taddq $8, %rsp\n\t"
+        "popq %r15\n\tpopq %r14\n\tpopq %r13\n\tpopq %r12\n\tpopq %rbx\n\tpopq %rbp\n\tretq"
+    );
+}
+#endif
+
+static void switch_to_scheduler(struct worker *worker)
+{
+#ifdef _WIN32
+    SwitchToFiber(worker->fiber);
+#else
+    switch_stack(&worker->task->fiber, worker->fiber);
+#endif
 }
 
 #ifdef _WIN32
-static unsigned long coroutine_entry(void *context)
+__attribute__((noreturn)) static void coroutine_entry(void *context)
 #else
-__attribute__((used, noinline)) static void coroutine_entry(struct coroutine *task)
+__attribute__((noreturn)) static void coroutine_entry(void)
 #endif
 {
+    struct coroutine *task = current();
 #ifdef _WIN32
-    struct coroutine *task = context;
+    (void)context;
     uintptr_t low;
     GetCurrentThreadStackLimits(&low, &task->stack_top);
 #endif
-    set_current(task);
-    lock_runtime();
-    resume_thread_locked(task);
-    task->started = 1;
-    unlock_runtime();
+    if (task->recover_panic)
+        call_protected(task->call, task->args, task->count);
+    else
+        invoke(task->call, task->args, task->count);
+    switch_to_scheduler(current_worker());
+    __builtin_unreachable();
+}
 
-    task->call(task->args[0], task->args[1], task->args[2],
-               task->args[3], task->args[4], task->args[5]);
+static void run_coroutine(struct worker *worker, struct coroutine *task)
+{
+    if (!task->fiber)
+    {
+#ifdef _WIN32
+        task->fiber = CreateFiberEx(16 * 1024, COROUTINE_STACK, FLOAT_SWITCH, coroutine_entry, NULL);
+        if (!task->fiber)
+            out_of_memory();
+#else
+        task->mapping = allocate_stack();
+        task->stack_top = (uintptr_t)task->mapping + COROUTINE_STACK + STACK_GUARD;
+        // Floating point control state, six saved registers, entry PC and call alignment
+        uintptr_t *stack = (uintptr_t *)task->stack_top - 9;
+        // This just works and I dont really want to touch it anymore.
+        stack[0] = UINT64_C(0x0000037f00001f80);
+        stack[7] = (uintptr_t)coroutine_entry;
+        task->fiber = stack;
+#endif
+    }
+#ifdef _WIN32
+    SwitchToFiber(task->fiber);
+#else
+    switch_stack(&worker->fiber, task->fiber);
+#endif
+}
 
-    lock_runtime();
-    struct coroutine **link = &live;
-    while (*link != task)
-        link = &(*link)->next;
-    *link = task->next;
-    task->next = retired;
-    retired = task;
+static void enqueue(struct coroutine *task)
+{
+    task->next_ready = NULL;
+    *ready_tail = task;
+    ready_tail = &task->next_ready;
+    __atomic_fetch_or(&__kyoto_poll_flags, WORK_READY, __ATOMIC_RELEASE);
+}
+
+static struct coroutine *dequeue(void)
+{
+    struct coroutine *task = ready;
+    ready = task->next_ready;
+    if (!ready)
+    {
+        ready_tail = &ready;
+        __atomic_fetch_and(&__kyoto_poll_flags, ~WORK_READY, __ATOMIC_RELEASE);
+    }
+    return task;
+}
+
+static void retire_coroutine(struct coroutine *task)
+{
+    *task->live_link = task->next;
+    if (task->next)
+        task->next->live_link = task->live_link;
+    subscriptions -= task->subscribed;
+    running_tasks--;
+    if (draining && running_tasks == parked_listeners)
+        notify(&drained);
     unlock_runtime();
 #ifdef _WIN32
+    DeleteFiber(task->fiber);
+#else
+    unmap_pages(task->mapping, COROUTINE_STACK + STACK_GUARD);
+#endif
+    lock_runtime();
+    task->next = free_tasks;
+    free_tasks = task;
+}
+
+static void wake_worker(void)
+{
+    struct worker *worker = idle;
+    idle = worker->next_idle;
+    worker->waiting = 0;
+    notify(&worker->wake);
+}
+
+#ifdef _WIN32
+static unsigned long worker_entry(void *context)
+#else
+__attribute__((used, noinline)) static void worker_entry(struct worker *worker)
+#endif
+{
+#ifdef _WIN32
+    struct worker *worker = context;
+    worker->fiber = ConvertThreadToFiberEx(NULL, FLOAT_SWITCH);
+    if (!worker->fiber)
+        out_of_memory();
+#endif
+    set_current_worker(worker);
+    lock_runtime();
+    while (!stopping)
+    {
+        if (!ready || active_workers > worker_limit)
+        {
+            active_workers--;
+            worker->waiting = 1;
+            worker->next_idle = idle;
+            idle = worker;
+            while (worker->waiting)
+                wait_signal(&worker->wake);
+            continue;
+        }
+        if (__atomic_load_n(&__kyoto_poll_flags, __ATOMIC_RELAXED) & GC_REQUESTED)
+        {
+            unlock_runtime();
+            yield_thread();
+            lock_runtime();
+            continue;
+        }
+
+        struct coroutine *task = dequeue();
+        task->started = 1;
+        task->stack_bottom = 0;
+        task->suspended_at = 0;
+        task->budget = SLICE_CHECKS;
+        worker->task = task;
+        unlock_runtime();
+        run_coroutine(worker, task);
+        lock_runtime();
+        worker->task = NULL;
+        if (task->suspended_at)
+        {
+            // FIXME: This stuff barely works 
+            // 
+            // publish saved stack only after returning it to the scheduler stack
+            task->stack_bottom = task->suspended_at;
+            if (!task->waiting)
+            {
+                enqueue(task);
+                provision_worker();
+            }
+        }
+        else
+            retire_coroutine(task);
+    }
+    unlock_runtime();
+#ifdef _WIN32
+    ConvertFiberToThread();
     return 0;
 #endif
 }
 
 #ifndef _WIN32
-// clone changes the child stack pointer, so its first instructions use neither
-// the parent's call frame nor the C library's thread-local storage.
+// clone changes the child stack pointer. The child enters C on its own stack.
 static __attribute__((naked, noinline)) long start_thread(uintptr_t *stack, int *tid)
 {
     __asm__ volatile(
         "movq %rsi, %rdx\n\tmovq %rsi, %r10\n\tmovq %rdi, %rsi\n\t"
         "movl $0x350f00, %edi\n\tmovl $56, %eax\n\txorl %r8d, %r8d\n\tsyscall\n\t"
         "testq %rax, %rax\n\tjz 1f\n\tretq\n"
-        "1:\tmovq (%rsp), %rdi\n\tcall coroutine_entry\n\t"
+        "1:\tmovq (%rsp), %rdi\n\tcall worker_entry\n\t"
         "xorl %edi, %edi\n\tmovl $60, %eax\n\tsyscall\n\tud2"
     );
 }
 #endif
 
-KYOTO_ABI void kyoto_spawn(const uintptr_t *arguments, size_t count)
+static void provision_worker(void)
 {
-    struct coroutine *task = map_pages(sizeof(*task));
-    if (!task)
-        out_of_memory();
-    task->self = task;
-    task->call = (cleanup_fn)arguments[count];
-    for (size_t i = 0; i < count; i++)
-        task->args[i] = arguments[count - 1 - i];
+    if (!ready || active_workers >= worker_limit)
+        return;
+    active_workers++;
+    if (idle)
+    {
+        wake_worker();
+        return;
+    }
 
-#ifndef _WIN32
-    task->mapping = map_pages(COROUTINE_STACK + STACK_GUARD);
-    if (!task->mapping)
+    struct worker *worker = map_pages(sizeof(*worker));
+    if (!worker)
         out_of_memory();
-    register long protect __asm__("rax") = 10;
-    __asm__ volatile("syscall" : "+a"(protect)
-                     : "D"(task->mapping), "S"((long)STACK_GUARD), "d"(0L)
-                     : "rcx", "r11", "memory");
-    if (protect != 0)
-        out_of_memory();
-    task->stack_top = (uintptr_t)task->mapping + COROUTINE_STACK + STACK_GUARD;
-    uintptr_t *stack = (uintptr_t *)task->stack_top - 2;
-    stack[0] = (uintptr_t)task;
-#endif
-
-    lock_runtime();
-    reap_threads();
-    task->next = live;
-    live = task;
+    worker->self = worker;
+    worker->next = workers;
+    workers = worker;
+    init_signal(&worker->wake);
 #ifdef _WIN32
-    task->handle = CreateThread(NULL, 0, coroutine_entry, task, 0, NULL);
-    if (!task->handle)
+    worker->handle = CreateThread(NULL, 0, worker_entry, worker, 0, NULL);
+    if (!worker->handle)
         out_of_memory();
 #else
-    if (start_thread(stack, &task->tid) < 0)
+    worker->mapping = allocate_stack();
+    uintptr_t *stack = (uintptr_t *)((char *)worker->mapping + COROUTINE_STACK + STACK_GUARD) - 2;
+    stack[0] = (uintptr_t)worker;
+    if (start_thread(stack, &worker->tid) < 0)
         out_of_memory();
 #endif
+}
+
+static struct coroutine *allocate_task(void)
+{
+    if (!free_tasks)
+    {
+        enum { TASKS_PER_SLAB = 32 };
+        struct coroutine *slab = map_pages(sizeof(*slab) * TASKS_PER_SLAB);
+        if (!slab)
+            out_of_memory();
+        for (int i = 0; i < TASKS_PER_SLAB; i++)
+        {
+            slab[i].next = free_tasks;
+            free_tasks = &slab[i];
+        }
+    }
+    struct coroutine *task = free_tasks;
+    free_tasks = task->next;
+    kyoto_memzero(task, sizeof(*task));
+    return task;
+}
+
+KYOTO_ABI void kyoto_subscribe_main(int enabled)
+{
+    lock_runtime();
+    if (enabled && !main_coroutine.subscribed)
+    {
+        main_coroutine.subscribed = 1;
+        subscriptions++;
+    }
     unlock_runtime();
+}
+
+static void spawn_call(const uintptr_t *arguments, size_t count, int recover_panic, int subscribed)
+{
+    lock_runtime();
+    if (!worker_limit)
+    {
+        worker_limit = processor_count();
+        init_signal(&drained);
+    }
+
+    struct coroutine *task = allocate_task();
+    task->id = ++last_coroutine_id; // Assigned under runtime_lock, even on slab reuse.
+    task->count = count;
+    task->call = (cleanup_fn)arguments[count];
+    task->recover_panic = recover_panic;
+    task->subscribed = subscribed;
+    subscriptions += subscribed;
+    running_tasks++;
+    for (size_t i = 0; i < count; i++)
+        task->args[i] = arguments[count - 1 - i];
+    task->next = live;
+    task->live_link = &live;
+    live->live_link = &task->next;
+    live = task;
+    enqueue(task);
+    provision_worker();
+    unlock_runtime();
+}
+
+KYOTO_ABI void kyoto_spawn(const uintptr_t *arguments, size_t count)
+{
+    spawn_call(arguments, count, 0, 0);
+}
+
+// Generated Kyoto functions carry a listener flag immediately before the entry PC.
+// Native embedders use kyoto_spawn and need no such metadata.
+KYOTO_ABI void kyoto_spawn_function(const uintptr_t *arguments, size_t count)
+{
+    const unsigned char *entry = (const unsigned char *)arguments[count];
+    spawn_call(arguments, count, 0, entry[-1]);
+}
+
+KYOTO_ABI void kyoto_spawn_recover(const uintptr_t *arguments, size_t count)
+{
+    spawn_call(arguments, count, 1, 0);
 }
 
 KYOTO_ABI int64_t kyoto_drain(int64_t status)
 {
     uintptr_t roots[5];
     save_thread_roots(roots);
-    struct coroutine *task = current();
     lock_runtime();
-    task->stack_bottom = (uintptr_t)roots;
-    for (;;)
+    main_coroutine.stack_bottom = (uintptr_t)roots;
+    draining = 1;
+    subscriptions -= main_coroutine.subscribed;
+    while (running_tasks)
     {
-        reap_threads();
-        if (live == &main_coroutine && !retired)
-            break;
-        unlock_runtime();
-        yield_thread();
-        lock_runtime();
+        if (running_tasks == parked_listeners)
+        {
+            while (listeners)
+            {
+                struct coroutine *listener = listeners;
+                listeners = listener->next_waiting;
+                listener->closing = 1;
+                parked_listeners--;
+                wake_waiter(listener);
+            }
+            listeners_tail = &listeners;
+        }
+        wait_signal(&drained);
     }
-    resume_thread_locked(task);
+    resume_thread_locked(&main_coroutine);
+    stopping = 1;
+    while (idle)
+        wake_worker();
     unlock_runtime();
+
+    if (events)
+    {
+        report_unread();
+        status = 1;
+    }
+
+    // Join before the executable exits or releases a native worker's stack.
+    while (workers)
+    {
+        struct worker *worker = workers;
+        workers = worker->next;
+#ifdef _WIN32
+        WaitForSingleObject(worker->handle, UINT32_MAX);
+        CloseHandle(worker->handle);
+        CloseHandle(worker->wake.event);
+#else
+        int tid;
+        while ((tid = __atomic_load_n(&worker->tid, __ATOMIC_ACQUIRE)) != 0)
+            futex(&worker->tid, 0, tid); // Kernel's CLONE_CHILD_CLEARTID wake is shared.
+        unmap_pages(worker->mapping, COROUTINE_STACK + STACK_GUARD);
+#endif
+        unmap_pages(worker, sizeof(*worker));
+    }
+#ifdef _WIN32
+    if (worker_limit)
+        CloseHandle(drained.event);
+    if (main_wait_initialized)
+        CloseHandle(main_worker.wake.event);
+#endif
     return status;
+}
+
+KYOTO_ABI int64_t kyoto_atomic_load(const int64_t *address)
+{
+    return __atomic_load_n(address, __ATOMIC_SEQ_CST);
+}
+
+KYOTO_ABI int64_t kyoto_atomic_store(int64_t *address, int64_t value)
+{
+    __atomic_store_n(address, value, __ATOMIC_SEQ_CST);
+    return 0;
+}
+
+KYOTO_ABI int64_t kyoto_atomic_exchange(int64_t *address, int64_t value)
+{
+    return __atomic_exchange_n(address, value, __ATOMIC_SEQ_CST);
+}
+
+KYOTO_ABI int64_t kyoto_atomic_compare_exchange(int64_t *address, int64_t expected, int64_t value)
+{
+    return __atomic_compare_exchange_n(address, &expected, value, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+
+KYOTO_ABI int64_t kyoto_atomic_fetch_add(int64_t *address, int64_t delta)
+{
+    return __atomic_fetch_add(address, delta, __ATOMIC_SEQ_CST);
+}
+
+enum { PARKING_BUCKETS = 256 };
+static struct coroutine *parked[PARKING_BUCKETS];
+
+static struct coroutine **parking_bucket(const int64_t *address, int64_t value)
+{
+    uint64_t key = (uint64_t)value;
+    return &parked[(((uintptr_t)address >> 3) ^ key ^ (key >> 32)) % PARKING_BUCKETS];
+}
+
+static int64_t suspend_locked(struct worker *worker, struct coroutine *task, uintptr_t *roots)
+{
+    task->waiting = 1;
+
+    if (task == &main_coroutine)
+    {
+        if (!main_wait_initialized)
+        {
+            init_signal(&main_worker.wake);
+            main_wait_initialized = 1;
+        }
+        task->stack_bottom = (uintptr_t)roots;
+        while (task->waiting)
+            wait_signal(&main_worker.wake);
+        resume_thread_locked(task);
+        unlock_runtime();
+        return 0;
+    }
+
+    task->suspended_at = (uintptr_t)roots;
+    unlock_runtime();
+    switch_to_scheduler(worker);
+    return 0;
+}
+
+KYOTO_ABI int64_t kyoto_park_until(const int64_t *address, int64_t value)
+{
+    uintptr_t roots[6];
+    save_thread_roots(roots);
+    roots[5] = (uintptr_t)address;
+    struct worker *worker = current_worker();
+    struct coroutine *task = worker->task;
+
+    // The recheck and registration share the wake lock. A publisher stores
+    // the value before notifying, so this waiter either sees it or is found.
+    lock_runtime();
+    if (__atomic_load_n(address, __ATOMIC_SEQ_CST) == value)
+    {
+        unlock_runtime();
+        return 0;
+    }
+    struct coroutine **bucket = parking_bucket(address, value);
+    task->wait_address = address;
+    task->wait_value = value;
+    task->next_waiting = *bucket;
+    *bucket = task;
+    return suspend_locked(worker, task, roots);
+}
+
+static void wake_waiter(struct coroutine *task)
+{
+    task->next_waiting = NULL;
+    task->wait_address = NULL;
+    task->waiting = 0;
+
+    if (task == &main_coroutine)
+        notify(&main_worker.wake);
+    else if (task->stack_bottom)
+    {
+        // If the switch is still in flight, the worker will enqueue the
+        // coroutine after it has saved the stack and returned to the scheduler.
+        enqueue(task);
+        provision_worker();
+    }
+}
+
+KYOTO_ABI int64_t kyoto_wake_value(const int64_t *address, int64_t value)
+{
+    lock_runtime();
+    struct coroutine **link = parking_bucket(address, value);
+    while (*link)
+    {
+        struct coroutine *task = *link;
+        if (task->wait_address == address && task->wait_value == value)
+        {
+            *link = task->next_waiting;
+            wake_waiter(task);
+        }
+        else
+            link = &task->next_waiting;
+    }
+    unlock_runtime();
+    return 0;
 }
 
 KYOTO_ABI void kyoto_defer(const uintptr_t *arguments, size_t count)
 {
-    struct cleanup *entry = gc_alloc(sizeof(*entry));
+    struct cleanup *entry = gc_alloc(sizeof(*entry) + (count < 6 ? 6 : count) * sizeof(uintptr_t));
+    entry->count = count;
     entry->call = (cleanup_fn)arguments[count];
-    for (size_t i = 0; i < 6; i++)
-        entry->args[i] = i < count ? arguments[count - 1 - i] : 0;
+    for (size_t i = 0; i < count; i++)
+        entry->args[i] = arguments[count - 1 - i];
     struct kyoto_frame *frame = current()->frame;
     entry->next = frame->cleanups;
     frame->cleanups = entry;
@@ -616,8 +1220,7 @@ KYOTO_ABI void kyoto_leave(void)
     {
         struct cleanup *entry = frame->cleanups;
         frame->cleanups = entry->next;
-        entry->call(entry->args[0], entry->args[1], entry->args[2],
-                    entry->args[3], entry->args[4], entry->args[5]);
+        invoke(entry->call, entry->args, entry->count);
     }
     task->frame = frame->previous;
 }
@@ -658,11 +1261,311 @@ KYOTO_ABI int64_t kyoto_test_result(int64_t result, int64_t boolean)
     return 1;
 }
 
-struct kyoto_string
+static void report_unread(void)
 {
-    const char *data;
-    int64_t size;
+    for (struct panic_event *event = events; event; event = event->next)
+    {
+        panic_write("unhandled panic: ");
+        kyoto_io_write(2, event->message->data, event->message->size);
+        panic_write("\n");
+        kyoto_io_write(2, event->trace.data, event->trace.size);
+        panic_write("\n");
+    }
+}
+
+static __attribute__((noreturn)) void finish_task(struct coroutine *task)
+{
+    if (task == &main_coroutine)
+        kyoto_io_exit(kyoto_drain(0));
+    switch_to_scheduler(current_worker());
+    __builtin_unreachable();
+}
+
+KYOTO_ABI void *kyoto_wait_panic(void)
+{
+    uintptr_t roots[5];
+    save_thread_roots(roots);
+    struct worker *worker = current_worker();
+    struct coroutine *task = worker->task;
+    lock_runtime();
+    if (!task->subscribed)
+    {
+        task->subscribed = 1;
+        subscriptions++;
+    }
+    if (events)
+    {
+        task->event = events;
+        events = events->next;
+        task->event->next = NULL;
+        if (!events)
+            events_tail = &events;
+        unlock_runtime();
+    }
+    else
+    {
+        *listeners_tail = task;
+        listeners_tail = &task->next_waiting;
+        parked_listeners++;
+        if (draining && running_tasks == parked_listeners)
+            notify(&drained);
+        suspend_locked(worker, task, roots);
+    }
+    if (task->closing)
+    {
+        task->recovery = NULL;
+        while (task->frame)
+            kyoto_leave();
+        finish_task(task);
+    }
+    struct panic_event *event = task->event;
+    task->event = NULL;
+    return event;
+}
+
+static struct panic_event *capture_panic(struct coroutine *task, const struct kyoto_string *message)
+{
+    static const char prefix[] = "  in ";
+    size_t length = 0;
+    for (struct kyoto_frame *frame = task->frame; frame; frame = frame->previous)
+    {
+        length += sizeof(prefix) - 1 + (frame->previous != NULL);
+        for (const char *p = frame->name; *p; p++)
+            length++;
+    }
+
+    struct panic_event *event = gc_alloc(sizeof(*event) + length);
+    event->message = message;
+    event->stack_trace = &event->trace;
+    event->coroutine_id = task->id;
+    event->next = NULL;
+    event->trace.data = event->bytes;
+    event->trace.size = length;
+    char *out = event->bytes;
+    for (struct kyoto_frame *frame = task->frame; frame; frame = frame->previous)
+    {
+        for (const char *p = prefix; *p; p++)
+            *out++ = *p;
+        for (const char *p = frame->name; *p; p++)
+            *out++ = *p;
+        if (frame->previous)
+            *out++ = '\n';
+    }
+    return event;
+}
+
+static void publish_panic(struct panic_event *event)
+{
+    lock_runtime();
+    if (listeners)
+    {
+        struct coroutine *listener = listeners;
+        listeners = listener->next_waiting;
+        if (!listeners)
+            listeners_tail = &listeners;
+        parked_listeners--;
+        listener->event = event;
+        wake_waiter(listener);
+    }
+    else
+    {
+        *events_tail = event;
+        events_tail = &event->next;
+    }
+    unlock_runtime();
+}
+
+union number64 { uint64_t bits; double value; };
+union number32 { uint32_t bits; float value; };
+
+KYOTO_ABI uint64_t kyoto_numeric_cast(uint64_t bits, int from, int to)
+{
+    double value;
+    if (from == TYPE_F32)
+        value = (union number32){.bits = (uint32_t)bits}.value;
+    else if (from == TYPE_F64)
+        value = (union number64){.bits = bits}.value;
+    else if (from == TYPE_U64)
+    {
+        if (to == TYPE_F32)
+            return (union number32){.value = (float)bits}.bits;
+        value = (double)bits;
+    }
+    else
+    {
+        if (to == TYPE_F32)
+            return (union number32){.value = (float)(int64_t)bits}.bits;
+        value = (double)(int64_t)bits;
+    }
+    if (to == TYPE_F32)
+        return (union number32){.value = (float)value}.bits;
+    return (union number64){.value = value}.bits;
+}
+
+#define NUMERIC_COMPARISONS(left, right) \
+    case A_EQ: return (left) == (right); \
+    case A_NE: return (left) != (right); \
+    case A_LT: return (left) < (right); \
+    case A_LE: return (left) <= (right); \
+    case A_GT: return (left) > (right); \
+    case A_GE: return (left) >= (right)
+
+#define FLOAT_OPERATIONS(left, right, repr) \
+    case A_ADD: return (union repr){.value = (left) + (right)}.bits; \
+    case A_SUBTRACT: return (union repr){.value = (left) - (right)}.bits; \
+    case A_MULTIPLY: return (union repr){.value = (left) * (right)}.bits; \
+    case A_DIVIDE: return (union repr){.value = (left) / (right)}.bits
+
+KYOTO_ABI uint64_t kyoto_numeric_binary(uint64_t left, uint64_t right, int op, int type)
+{
+    if (type == TYPE_F32)
+    {
+        float a = (union number32){.bits = (uint32_t)left}.value;
+        float b = (union number32){.bits = (uint32_t)right}.value;
+        switch (op) { NUMERIC_COMPARISONS(a, b); FLOAT_OPERATIONS(a, b, number32); }
+    }
+    else if (type == TYPE_F64)
+    {
+        double a = (union number64){.bits = left}.value;
+        double b = (union number64){.bits = right}.value;
+        switch (op) { NUMERIC_COMPARISONS(a, b); FLOAT_OPERATIONS(a, b, number64); }
+    }
+    else
+    {
+        switch (op)
+        {
+            NUMERIC_COMPARISONS(left, right);
+        case A_DIVIDE: return left / right;
+        case A_MODULO: return left % right;
+        }
+    }
+    __builtin_unreachable();
+}
+
+KYOTO_ABI struct kyoto_string *kyoto_format_float(uint64_t bits, int type)
+{
+    double value = type == TYPE_F32 ? (union number32){.bits = (uint32_t)bits}.value :
+                                    (union number64){.bits = bits}.value;
+    uint64_t raw = (union number64){.value = value}.bits;
+    char bytes[40];
+    int length = 0;
+    if ((raw >> 63) && value == value)
+        bytes[length++] = '-';
+    if (value != value)
+    {
+        bytes[length++] = 'n'; bytes[length++] = 'a'; bytes[length++] = 'n';
+    }
+    else if ((raw & UINT64_C(0x7fffffffffffffff)) == UINT64_C(0x7ff0000000000000))
+    {
+        bytes[length++] = 'i'; bytes[length++] = 'n'; bytes[length++] = 'f';
+    }
+    else if (value == 0)
+        bytes[length++] = '0';
+    else
+    {
+        if (value < 0)
+            value = -value;
+        int exponent = 0;
+        while (value >= 10) { value /= 10; exponent++; }
+        while (value < 1) { value *= 10; exponent--; }
+        uint64_t scale = type == TYPE_F32 ? UINT64_C(1000000) : UINT64_C(100000000000000);
+        uint64_t rounded = (uint64_t)(value * (double)scale + 0.5);
+        if (rounded == 10 * scale) { rounded /= 10; exponent++; }
+        char digits[16];
+        int count = 0;
+        while (scale)
+        {
+            digits[count++] = '0' + rounded / scale;
+            rounded %= scale;
+            scale /= 10;
+        }
+        while (count > 1 && digits[count - 1] == '0') count--;
+
+        if (exponent < -4 || exponent >= count + 4)
+        {
+            bytes[length++] = digits[0];
+            if (count > 1)
+                bytes[length++] = '.';
+            for (int i = 1; i < count; i++) bytes[length++] = digits[i];
+            bytes[length++] = 'e';
+            if (exponent < 0) { bytes[length++] = '-'; exponent = -exponent; }
+            if (exponent >= 100) bytes[length++] = '0' + exponent / 100;
+            if (exponent >= 10) bytes[length++] = '0' + (exponent / 10) % 10;
+            bytes[length++] = '0' + exponent % 10;
+        }
+        else
+        {
+            for (int i = exponent < 0 ? exponent : 0; i < count || i <= exponent; i++)
+            {
+                bytes[length++] = i < 0 || i >= count ? '0' : digits[i];
+                if (i == exponent && i + 1 < count)
+                    bytes[length++] = '.';
+            }
+        }
+    }
+    struct kyoto_string *result = gc_alloc(sizeof(*result) + length);
+    char *data = (char *)(result + 1);
+    for (int i = 0; i < length; i++) data[i] = bytes[i];
+    result->data = data;
+    result->size = length;
+    return result;
+}
+
+struct panic_boundary
+{
+    uintptr_t registers[9];
+    struct panic_boundary *previous;
+    struct kyoto_frame *frame;
+    const struct kyoto_string *volatile message;
 };
+
+KYOTO_ABI void *gc_union_new(int64_t tag, uintptr_t payload);
+
+// The boundary and handler are on the same Kyoto stack, even if a worker
+// moved the coroutine. Save the SysV nonvolatile state and the return PC.
+static KYOTO_ABI __attribute__((naked, noinline, returns_twice)) int save_panic_boundary(uintptr_t *registers)
+{
+    __asm__ volatile(
+        "movq %rbx, 0(%rdi)\n\tmovq %rbp, 8(%rdi)\n\t"
+        "movq %r12, 16(%rdi)\n\tmovq %r13, 24(%rdi)\n\t"
+        "movq %r14, 32(%rdi)\n\tmovq %r15, 40(%rdi)\n\t"
+        "leaq 8(%rsp), %rax\n\tmovq %rax, 48(%rdi)\n\t"
+        "movq (%rsp), %rax\n\tmovq %rax, 56(%rdi)\n\t"
+        "stmxcsr 64(%rdi)\n\tfnstcw 68(%rdi)\n\txorl %eax, %eax\n\tretq");
+}
+
+static KYOTO_ABI __attribute__((naked, noinline, noreturn)) void resume_panic_boundary(uintptr_t *registers)
+{
+    __asm__ volatile(
+        "movq 0(%rdi), %rbx\n\tmovq 8(%rdi), %rbp\n\t"
+        "movq 16(%rdi), %r12\n\tmovq 24(%rdi), %r13\n\t"
+        "movq 32(%rdi), %r14\n\tmovq 40(%rdi), %r15\n\t"
+        "ldmxcsr 64(%rdi)\n\tfldcw 68(%rdi)\n\t"
+        "movq 48(%rdi), %rsp\n\tmovl $1, %eax\n\tjmp *56(%rdi)");
+}
+
+static KYOTO_ABI const struct kyoto_string *call_protected(cleanup_fn handler, const uintptr_t *values, size_t count)
+{
+    struct coroutine *task = current();
+    struct panic_boundary boundary;
+    boundary.previous = task->recovery;
+    boundary.frame = task->frame;
+    boundary.message = NULL;
+    task->recovery = &boundary;
+    if (!save_panic_boundary(boundary.registers))
+        invoke(handler, values, count);
+    task->recovery = boundary.previous;
+    return boundary.message;
+}
+
+KYOTO_ABI void *kyoto_recover(const uintptr_t *arguments, size_t count)
+{
+    uintptr_t values[MAX_PARAMS];
+    for (size_t i = 0; i < MAX_PARAMS; i++)
+        values[i] = i < count ? arguments[count - 1 - i] : 0;
+    const struct kyoto_string *message = call_protected((cleanup_fn)arguments[count], values, count);
+    return gc_union_new(message != NULL, (uintptr_t)message);
+}
 
 KYOTO_ABI struct kyoto_string *kyoto_describe(uintptr_t identity, const struct kyoto_string *name)
 {
@@ -693,10 +1596,30 @@ KYOTO_ABI struct kyoto_string *kyoto_describe(uintptr_t identity, const struct k
 
 KYOTO_ABI __attribute__((noreturn)) void kyoto_panic(const struct kyoto_string *message)
 {
+    struct coroutine *task = current();
+    struct panic_boundary *boundary = task->recovery;
+    if (boundary)
+    {
+        boundary->message = message;
+        while (task->frame != boundary->frame)
+            kyoto_leave();
+        resume_panic_boundary(boundary->registers);
+    }
+    lock_runtime();
+    int monitored = subscriptions > (size_t)task->subscribed;
+    unlock_runtime();
+    if (monitored)
+    {
+        // Deferred calls can park or trigger GC. Keep a root on this stack.
+        struct panic_event *volatile event = capture_panic(task, message);
+        while (task->frame)
+            kyoto_leave();
+        publish_panic(event);
+        finish_task(task);
+    }
     panic_write("panic: ");
     kyoto_io_write(2, message->data, message->size);
     panic_write("\n");
-    struct coroutine *task = current();
     for (struct kyoto_frame *frame = task->frame; frame; frame = frame->previous)
     {
         panic_write("  in ");

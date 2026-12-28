@@ -5,25 +5,25 @@ struct plain { value: i64; }
 struct counter { value: i64; }
 struct snapshot { value: i64; }
 
-function (item: *counter) toString() -> string {
-    return item.value.toString();
+function (item: *counter) to_string() -> string {
+    return item.value.to_string();
 }
 
-function (item: snapshot) toString() -> string {
+function (item: snapshot) to_string() -> string {
     item.value = item.value + 1;
-    return item.value.toString();
+    return item.value.to_string();
 }
 
 function render(value: stringable) -> string {
-    return value.toString();
+    return value.to_string();
 }
 
 function render_generic<T>(value: T) -> string {
-    return value.toString();
+    return value.to_string();
 }
 
 interface formatter {
-    function toString() -> string;
+    function to_string() -> string;
 }
 
 interface consumer {
@@ -32,46 +32,46 @@ interface consumer {
 
 struct sink {}
 function (target: *sink) describe(value: stringable) -> string {
-    return value.toString();
+    return value.to_string();
 }
 
 function main() {
     val byte: u8 = 255;
     val integer: i32 = -42;
     val minimum = -9223372036854775808;
-    testing::assert_eq_string("255", byte.toString());
-    testing::assert_eq_string("-42", integer.toString());
-    testing::assert_eq_string("-9223372036854775808", minimum.toString());
-    testing::assert_eq_string("true", true.toString());
-    testing::assert_eq_string("text", "text".toString());
-    testing::assert_eq_string("null", null.toString());
-    testing::assert_eq_string("false", render(false));
-    testing::assert_eq_string("null", render(null));
-    testing::assert_eq_string("255", render_generic<u8>(byte));
-    testing::assert_eq<bool>(true, true);
+    testing::assert_eq("255", byte.to_string());
+    testing::assert_eq("-42", integer.to_string());
+    testing::assert_eq("-9223372036854775808", minimum.to_string());
+    testing::assert_eq("true", true.to_string());
+    testing::assert_eq("text", "text".to_string());
+    testing::assert_eq("null", null.to_string());
+    testing::assert_eq("false", render(false));
+    testing::assert_eq("null", render(null));
+    testing::assert_eq("255", render_generic(byte));
+    testing::assert_eq(true, true);
 
     val item = plain{ value: 3 };
-    val text = item.toString();
+    val text = item.to_string();
     testing::assert(string::byte_at(text, 5) == 64, "default text starts with plain@");
     val aliases = &item;
-    testing::assert_eq_string(text, aliases.toString());
-    testing::assert_eq_string(text, render(item));
-    testing::assert_eq_string(text, render(aliases));
+    testing::assert_eq(text, aliases.to_string());
+    testing::assert_eq(text, render(item));
+    testing::assert_eq(text, render(aliases));
 
     val source = &counter{ value: 10 };
     val dynamic: stringable = source;
     source.value = 12;
-    testing::assert_eq_string("12", dynamic.toString());
-    testing::assert_eq_string("12", render_generic<*counter>(source));
+    testing::assert_eq("12", dynamic.to_string());
+    testing::assert_eq("12", render_generic(source));
     val forwarded: formatter = source;
-    testing::assert_eq_string("12", render(forwarded));
+    testing::assert_eq("12", render(forwarded));
 
     val original = snapshot{ value: 20 };
     val stored: stringable = original;
-    testing::assert_eq_string("21", stored.toString());
-    testing::assert_eq_string("21", stored.toString());
-    testing::assert_eq_i64(20, original.value);
+    testing::assert_eq("21", stored.to_string());
+    testing::assert_eq("21", stored.to_string());
+    testing::assert_eq(20, original.value);
 
     val target: consumer = &sink{};
-    testing::assert_eq_string("255", target.describe(byte));
+    testing::assert_eq("255", target.describe(byte));
 }

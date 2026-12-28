@@ -4,6 +4,23 @@ add_test(NAME spawn COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
     "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/spawn.kyo" -P "${CMAKE_CURRENT_SOURCE_DIR}/spawn.cmake")
 set_tests_properties(spawn PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}")
 
+add_test(NAME sync COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
+    "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/sync.kyo" -P "${CMAKE_CURRENT_SOURCE_DIR}/sync.cmake")
+set_tests_properties(sync PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}")
+
+add_test(NAME panic_events COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
+    "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/panic_events.cmake")
+set_tests_properties(panic_events PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}" TIMEOUT 25)
+
+add_test(NAME switch_statement COMMAND $<TARGET_FILE:kyoto> run "${CMAKE_CURRENT_SOURCE_DIR}/switch.kyo")
+set_tests_properties(switch_statement PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}" TIMEOUT 25)
+
+add_test(NAME language_features COMMAND $<TARGET_FILE:kyoto> run "${CMAKE_CURRENT_SOURCE_DIR}/language_features.kyo")
+set_tests_properties(language_features PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}" TIMEOUT 25)
+
+add_test(NAME numeric_recover COMMAND $<TARGET_FILE:kyoto> run "${CMAKE_CURRENT_SOURCE_DIR}/numeric_recover.kyo")
+set_tests_properties(numeric_recover PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}" TIMEOUT 25)
+
 add_test(NAME struct_zero COMMAND $<TARGET_FILE:kyoto> run "${CMAKE_CURRENT_SOURCE_DIR}/struct_zero.kyo")
 set_tests_properties(struct_zero PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}")
 
@@ -14,10 +31,10 @@ add_test(NAME commands COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
     "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/commands.cmake")
 set_tests_properties(commands PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}")
 
-if(EXISTS "${KYOTO_STDLIB_DIR}/containers/dynarray.kyo")
-    add_test(NAME dynarray COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
-        "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/dynarray.cmake")
-    set_tests_properties(dynarray PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}")
+if(EXISTS "${KYOTO_STDLIB_DIR}/containers/vector.kyo")
+    add_test(NAME vector COMMAND "${CMAKE_COMMAND}" "-DKYOTO=$<TARGET_FILE:kyoto>"
+        "-DROOT=${CMAKE_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/vector.cmake")
+    set_tests_properties(vector PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}")
 endif()
 
 if(WIN32)
@@ -54,9 +71,11 @@ if(UNIX)
     add_test(NAME primitive_print COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/primitive_print.sh $<TARGET_FILE:kyoto>)
     set_tests_properties(primitive_print PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_executable(gc_runtime_test gc_runtime_test.c ${CMAKE_SOURCE_DIR}/src/runtime/gc.c)
+    target_include_directories(gc_runtime_test PRIVATE "${CMAKE_SOURCE_DIR}/include")
     add_test(NAME gc_reclaims COMMAND gc_runtime_test)
     set_tests_properties(gc_reclaims PROPERTIES TIMEOUT 15)
     add_executable(gc_global_root_test gc_global_root_test.c ${CMAKE_SOURCE_DIR}/src/runtime/gc.c)
+    target_include_directories(gc_global_root_test PRIVATE "${CMAKE_SOURCE_DIR}/include")
     add_test(NAME gc_global_root COMMAND gc_global_root_test)
     add_test(NAME gc COMMAND $<TARGET_FILE:kyoto> run examples/gc.kyo)
     set_tests_properties(gc PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} PASS_REGULAR_EXPRESSION "GC works")

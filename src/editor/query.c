@@ -241,7 +241,7 @@ static void complete_names(const char *path, size_t offset, const char *fragment
         }
     }
     const char *top_level[] = {"function", "struct", "var", "val", "unsafe", "import"};
-    const char *in_function[] = {"var", "val", "return", "if", "while", "for", "unsafe"};
+    const char *in_function[] = {"var", "val", "return", "if", "switch", "case", "default", "while", "for", "unsafe"};
     const char **keywords = owner == -1 ? top_level : in_function;
     size_t count = owner == -1 ? sizeof(top_level) / sizeof(*top_level) : sizeof(in_function) / sizeof(*in_function);
     for (size_t i = 0; i < count; i++)

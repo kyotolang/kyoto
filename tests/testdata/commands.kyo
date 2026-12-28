@@ -76,16 +76,16 @@ function Exit_Test() {
     io::exit(17);
 }
 
-function (value: *fixture) methodFail_Test() {
+function (value: *fixture) method_fail_Test() {
     testing::assert(value.count == 1, "fixture count should be 1");
 }
 
 function IntegerAssertion_Test() {
-    testing::assert_eq_i64(-4, 7);
+    testing::assert_eq(-4, 7);
 }
 
 function StringAssertion_Test() {
-    testing::assert_eq_string("expected text", "actual text");
+    testing::assert_eq("expected text", "actual text");
 }
 
 function main() {

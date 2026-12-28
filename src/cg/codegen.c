@@ -49,7 +49,7 @@ int gen_funccall(ast_node *n)
 }
 static int push_value_args(ast_node *n, int type)
 {
-    int params[6], position = 0;
+    int params[MAX_PARAMS], position = 0;
     for (int i = 0; i < function_param_count(type); i++)
         params[i] = function_param_type(type, i);
     return push_args(n, params, &position);
@@ -77,7 +77,7 @@ static int format_string(int value, int type)
     if (is_interface(type))
     {
         int iface = type - TYPE_INTERFACE_BASE;
-        int method = interface_method(iface, "toString");
+        int method = interface_method(iface, "to_string");
         if (method >= 0 && !interface_method_param_count(iface, method) &&
             interface_method_result(iface, method) == string_type)
         {
@@ -87,7 +87,14 @@ static int format_string(int value, int type)
         }
     }
     cgpusharg(value);
-    if (type >= TYPE_U8 && type <= TYPE_I64)
+    if (is_float(type))
+    {
+        cgpusharg(cgloadint(type));
+        return cgcall("kyoto_format_float", 2);
+    }
+    if (type == TYPE_U64)
+        return cgcall("std__string__from_u64", 1);
+    if (is_integer(type))
         return cgcall("std__string__from_i64", 1);
     if (type == TYPE_BOOL)
         return cgcall("std__string____from_bool", 1);
@@ -144,9 +151,8 @@ static void gen_string_thunks(void)
     {
         char name[40];
         snprintf(name, sizeof(name), "__kyoto$stringable_%d", i);
-        cgfuncpreamble(name, 0, "stringable.toString");
+        int value = cgthunkpreamble(name, "stringable.to_string");
         int method = string_thunks[i].method;
-        int value = cgloadarg(0);
         if (method >= 0)
         {
             cgpusharg(copy_value(value, Gsym[method].param_types[0]));
@@ -187,7 +193,10 @@ static int gen_interfacecall(ast_node *n)
     int box = genAST(n->left, NOREG, 0);
     cgpusharg(cgfieldload(cgdup(box), 8 * (n->v.id + 1), TYPE_I64));
     cgpusharg(cgfieldload(box, 0, TYPE_I64));
-    int argc = 1 + push_args(n->right, NULL, &position);
+    int iface = n->left->type - TYPE_INTERFACE_BASE, params[MAX_PARAMS - 1];
+    for (int i = 0; i < interface_method_param_count(iface, n->v.id); i++)
+        params[i] = interface_method_param_type(iface, n->v.id, i);
+    int argc = 1 + push_args(n->right, params, &position);
     int result = cgcallindirect(argc);
     cgrestore(saved);
     return result;
@@ -210,7 +219,7 @@ static void gen_queued_call(ast_node *call, const char *runtime)
         int box = genAST(call->left, NOREG, 0);
         cgpusharg(cgfieldload(cgdup(box), 8 * (call->v.id + 1), TYPE_I64));
         cgpusharg(cgfieldload(box, 0, TYPE_I64));
-        int iface = call->left->type - TYPE_INTERFACE_BASE, method = call->v.id, params[5];
+        int iface = call->left->type - TYPE_INTERFACE_BASE, method = call->v.id, params[MAX_PARAMS - 1];
         for (int i = 0; i < interface_method_param_count(iface, method); i++)
             params[i] = interface_method_param_type(iface, method, i);
         argc = 1 + push_args(call->right, params, &position);
@@ -220,10 +229,18 @@ static void gen_queued_call(ast_node *call, const char *runtime)
 static int gen_syscall(ast_node *n)
 {
     static char *const runtime_functions[] = {
+        [RUNTIME_IO_READ] = "kyoto_io_read",
         [RUNTIME_IO_WRITE] = "kyoto_io_write",
         [RUNTIME_IO_EXIT] = "kyoto_io_exit",
         [RUNTIME_MEMMOVE] = "kyoto_memmove",
         [RUNTIME_MEMZERO] = "kyoto_memzero",
+        [RUNTIME_ATOMIC_LOAD] = "kyoto_atomic_load",
+        [RUNTIME_ATOMIC_STORE] = "kyoto_atomic_store",
+        [RUNTIME_ATOMIC_EXCHANGE] = "kyoto_atomic_exchange",
+        [RUNTIME_ATOMIC_COMPARE_EXCHANGE] = "kyoto_atomic_compare_exchange",
+        [RUNTIME_ATOMIC_FETCH_ADD] = "kyoto_atomic_fetch_add",
+        [RUNTIME_PARK_UNTIL] = "kyoto_park_until",
+        [RUNTIME_WAKE_VALUE] = "kyoto_wake_value",
     };
     int saved = cgsave(), position = 0;
     int argc = push_args(n->left, NULL, &position);
@@ -234,6 +251,14 @@ static int gen_syscall(ast_node *n)
 static int condition(ast_node *n, int label)
 {
     int r = genAST(n, NOREG, 0);
+    if (is_float(n->type))
+    {
+        cgpusharg(r);
+        cgpusharg(cgloadint(0));
+        cgpusharg(cgloadint(A_NE));
+        cgpusharg(cgloadint(n->type));
+        r = cgcall("kyoto_numeric_binary", 4);
+    }
     if (r != NOREG)
         return cgtest_and_jump(r, label);
     return r;
@@ -242,7 +267,6 @@ static int break_label, continue_label;
 static int logical(ast_node *n)
 {
     int branch = next_label(), end = next_label();
-    int result = cgloadint(n->op == A_AND ? 0 : 1);
     int a = genAST(n->left, NOREG, 0);
     if (n->op == A_AND)
         cgtest_and_jump(a, branch);
@@ -251,11 +275,12 @@ static int logical(ast_node *n)
     int b = genAST(n->right, NOREG, 0);
     b = cgnot(b);
     b = cgnot(b);
-    cgmove(result, b);
     cgjump(end);
     cglabel(branch);
+    // Only the short-circuit path needs a constant. Reuse the right operand's register.
+    cgsetint(b, n->op == A_OR);
     cglabel(end);
-    return result;
+    return b;
 }
 
 static int gen_initializer(ast_node *value)
@@ -294,6 +319,10 @@ int genAST(ast_node *n, int reg, int parent)
         return NOREG;
     case A_FUNCTION:
         cgfuncpreamble(Gsym[n->v.id].name, Gsym[n->v.id].size, Gsym[n->v.id].trace_name);
+        // Interface dispatch passes a pointer to the boxed receiver. Value
+        // methods need a private copy on every invocation.
+        if (Gsym[n->v.id].method_owner && !Gsym[n->v.id].method_pointer)
+            cginitfield(copy_value(cgloadslot(-8), Gsym[n->v.id].param_types[0]), -8, TYPE_I64);
         genAST(n->left, NOREG, n->op);
         cglabel(Gsym[n->v.id].endlabel);
         cgfuncpostamble(Gsym[n->v.id].type);
@@ -320,6 +349,24 @@ int genAST(ast_node *n, int reg, int parent)
             return cgstorderef(b, a, n->left->type);
         }
         fatalf("bad assignment target\n");
+    case A_SWITCH:
+    {
+        int previous = break_label;
+        break_label = next_label();
+        cgdiscard(genAST(n->left, NOREG, A_SWITCH));
+        for (ast_node *arm = n->mid; arm; arm = arm->right)
+        {
+            int skip = next_label();
+            condition(arm->left, skip);
+            cgdiscard(genAST(arm->mid, NOREG, A_CASE));
+            cgjump(break_label);
+            cglabel(skip);
+        }
+        cgdiscard(genAST(n->right, NOREG, A_SWITCH));
+        cglabel(break_label);
+        break_label = previous;
+        return NOREG;
+    }
     case A_IF:
         return gen_if_ast(n);
     case A_WHILE:
@@ -345,8 +392,13 @@ int genAST(ast_node *n, int reg, int parent)
         cgdiscard(cgcall("kyoto_panic", 1));
         return NOREG;
     case A_DEFER:
+        gen_queued_call(n->left, "kyoto_defer");
+        return NOREG;
     case A_SPAWN:
-        gen_queued_call(n->left, n->op == A_SPAWN ? "kyoto_spawn" : "kyoto_defer");
+        if (n->left->op == A_RECOVER)
+            gen_queued_call(n->left->left, "kyoto_spawn_recover");
+        else
+            gen_queued_call(n->left, "kyoto_spawn_function");
         return NOREG;
     case A_FUNCCALL:
         return gen_funccall(n);
@@ -369,6 +421,43 @@ int genAST(ast_node *n, int reg, int parent)
         return gen_interfacecall(n);
     case A_SYSCALL:
         return gen_syscall(n);
+    case A_RECOVER:
+    {
+        int saved = cgsave();
+        int value;
+        if (n->left)
+        {
+            gen_queued_call(n->left, "kyoto_recover");
+            value = cgcallresult();
+        }
+        else
+            value = cgcall("kyoto_wait_panic", 0);
+        cgrestore(saved);
+        return value;
+    }
+    case A_NUMCAST:
+    {
+        int saved = cgsave();
+        cgpusharg(genAST(n->left, NOREG, n->op));
+        cgpusharg(cgloadint(n->left->type));
+        cgpusharg(cgloadint(n->type));
+        int value = cgcall("kyoto_numeric_cast", 3);
+        cgrestore(saved);
+        return value;
+    }
+    case A_NUMOP:
+    {
+        int saved = cgsave();
+        cgpusharg(genAST(n->left, NOREG, n->op));
+        cgpusharg(genAST(n->right, NOREG, n->op));
+        cgpusharg(cgloadint(n->v.id));
+        cgpusharg(cgloadint(is_float(n->left->type) ? n->left->type : TYPE_U64));
+        int value = cgcall("kyoto_numeric_binary", 4);
+        cgrestore(saved);
+        return value;
+    }
+    case A_FLOATNEG:
+        return cgfloatneg(genAST(n->left, NOREG, n->op), n->type);
     case A_INTLIT:
         return cgloadint(n->v.intvalue);
     case A_STRLIT:
@@ -402,6 +491,12 @@ int genAST(ast_node *n, int reg, int parent)
     case A_ADDR:
         if (n->left->type >= TYPE_STRUCT_BASE && n->left->type < TYPE_STRUCT_POINTER_BASE)
             return genAST(n->left, NOREG, n->op);
+        if (n->left->op == A_FIELD)
+        {
+            a = genAST(n->left->left, NOREG, n->op);
+            b = cgloadint(n->left->v.intvalue);
+            return cgadd(b, a);
+        }
         return cgaddress(n->left->v.id);
     case A_DEREF:
         a = genAST(n->left, NOREG, n->op);
@@ -421,15 +516,15 @@ int genAST(ast_node *n, int reg, int parent)
     switch (n->op)
     {
     case A_ADD:
-        return cgadd(a, b);
+        return cgwidth(cgadd(a, b), n->type);
     case A_SUBTRACT:
-        return cgsub(a, b);
+        return cgwidth(cgsub(a, b), n->type);
     case A_MULTIPLY:
-        return cgmul(a, b);
+        return cgwidth(cgmul(a, b), n->type);
     case A_DIVIDE:
-        return cgdiv(a, b);
+        return cgwidth(cgdiv(a, b), n->type);
     case A_MODULO:
-        return cgmod(a, b);
+        return cgwidth(cgmod(a, b), n->type);
     case A_EQ:
     case A_NE:
     case A_LT:
@@ -445,13 +540,13 @@ int gen_if_ast(ast_node *n)
 {
     int no = next_label(), end = n->right ? next_label() : 0;
     condition(n->left, no);
-    genAST(n->mid, NOREG, A_IF);
+    cgdiscard(genAST(n->mid, NOREG, A_IF));
     if (n->right)
         cgjump(end);
     cglabel(no);
     if (n->right)
     {
-        genAST(n->right, NOREG, A_IF);
+        cgdiscard(genAST(n->right, NOREG, A_IF));
         cglabel(end);
     }
     return NOREG;
@@ -465,11 +560,11 @@ int gen_while_ast(ast_node *n)
     cglabel(start);
     cgpoll();
     condition(n->left, end);
-    genAST(n->right, NOREG, A_WHILE);
+    cgdiscard(genAST(n->right, NOREG, A_WHILE));
     if (n->mid)
     {
         cglabel(step);
-        genAST(n->mid, NOREG, A_WHILE);
+        cgdiscard(genAST(n->mid, NOREG, A_WHILE));
     }
     cgjump(start);
     cglabel(end);

@@ -1,0 +1,79 @@
+import std::atomic;
+import std::unsafe::parking;
+
+struct mutex {
+    private next_ticket: i64;
+    private serving: i64;
+}
+
+function mutex() -> *mutex {
+    return &mutex{};
+}
+
+function (guard: *mutex) lock() {
+    unsafe {
+        val ticket = atomic::fetch_add(&guard.next_ticket, 1);
+        parking::wait_until(&guard.serving, ticket);
+    }
+}
+
+function (guard: *mutex) unlock() {
+    unsafe {
+        val address = &guard.serving;
+        val tickets = &guard.next_ticket;
+        while (true) {
+            val serving = atomic::load(address);
+            if (serving == atomic::load(tickets)) {
+                panic("sync: unlock of unlocked mutex");
+            }
+            val next = serving + 1;
+            if (atomic::compare_exchange(address, serving, next)) {
+                if (atomic::load(tickets) != next) {
+                    parking::wake_value(address, next);
+                }
+                return;
+            }
+        }
+    }
+}
+
+struct wait_group {
+    private count: i64;
+}
+
+function wait_group() -> *wait_group {
+    return &wait_group{};
+}
+
+function (group: *wait_group) add(delta: i64) {
+    unsafe {
+        val address = &group.count;
+        while (delta != 0) {
+            val count = atomic::load(address);
+            var invalid = delta < -count;
+            if (delta > 0) {
+                invalid = count > 9223372036854775807 - delta;
+            }
+            if (invalid) {
+                panic("sync: wait_group counter out of range");
+            }
+            val next = count + delta;
+            if (atomic::compare_exchange(address, count, next)) {
+                if (next == 0) {
+                    parking::wake_value(address, 0);
+                }
+                return;
+            }
+        }
+    }
+}
+
+function (group: *wait_group) done() {
+    group.add(-1);
+}
+
+function (group: *wait_group) wait() {
+    unsafe {
+        parking::wait_until(&group.count, 0);
+    }
+}

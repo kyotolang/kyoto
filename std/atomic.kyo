@@ -1,0 +1,19 @@
+unsafe function load(address: *i64) -> i64 {
+    return __runtime_atomic_load(address);
+}
+
+unsafe function store(address: *i64, value: i64) {
+    val ignored = __runtime_atomic_store(address, value);
+}
+
+unsafe function exchange(address: *i64, value: i64) -> i64 {
+    return __runtime_atomic_exchange(address, value);
+}
+
+unsafe function compare_exchange(address: *i64, expected: i64, value: i64) -> bool {
+    return __runtime_atomic_compare_exchange(address, expected, value) != 0;
+}
+
+unsafe function fetch_add(address: *i64, delta: i64) -> i64 {
+    return __runtime_atomic_fetch_add(address, delta);
+}

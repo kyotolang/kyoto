@@ -31,11 +31,11 @@ void interface_declaration(void)
         char method[TEXTLEN + 1];
         strcpy(method, Text);
         match(T_LPAREN, "(");
-        int params[5], count = 0;
+        int params[MAX_PARAMS - 1], count = 0;
         while (Token.token != T_RPAREN)
         {
-            if (count == 5) // TODO
-                fatalf("at most five interface method parameters are supported\n");
+            if (count == MAX_PARAMS - 1)
+                fatalf("at most 31 interface method parameters are supported\n");
             params[count++] = parse_type();
             if (Token.token != T_COMMA)
                 break;

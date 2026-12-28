@@ -9,8 +9,9 @@
 static int free_reg[4];
 static char *reg[4] = {"%r8", "%r9", "%r10", "%r11"}, *byte[4] = {"%r8b", "%r9b", "%r10b", "%r11b"};
 static char *reg32[4] = {"%r8d", "%r9d", "%r10d", "%r11d"};
+static char *reg16[4] = {"%r8w", "%r9w", "%r10w", "%r11w"};
 static char *arg[6] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
-static int strings, frame_name;
+static int strings, frame_name, listens;
 static const char *frame_trace;
 static char current_section[TEXTLEN + 16];
 static int stack_depth;
@@ -33,15 +34,30 @@ static void normalize(int r, int type)
 {
     if (type == TYPE_U8 || type == TYPE_BOOL)
         fprintf(Outfile, "\tmovzbq %s, %s\n", byte[r], reg[r]);
+    else if (type == TYPE_I8)
+        fprintf(Outfile, "\tmovsbq %s, %s\n", byte[r], reg[r]);
+    else if (type == TYPE_I16 || type == TYPE_U16)
+        fprintf(Outfile, "\t%s %s, %s\n", type == TYPE_I16 ? "movswq" : "movzwq", reg16[r], reg[r]);
     else if (type == TYPE_I32)
         fprintf(Outfile, "\tmovslq %s, %s\n", reg32[r], reg[r]);
+    else if (type == TYPE_U32 || type == TYPE_F32)
+        fprintf(Outfile, "\tmovl %s, %s\n", reg32[r], reg32[r]);
 }
 void freeall_registers(void) { memset(free_reg, 1, sizeof(free_reg)); }
+int cgwidth(int r, int type)
+{
+    normalize(r, type);
+    return r;
+}
 int cgload(int x) { return cgloadint(x); }
+void cgsetint(int r, int64_t x)
+{
+    fprintf(Outfile, "\tmovabsq $%lld, %s\n", (long long)x, reg[r]);
+}
 int cgloadint(int64_t x)
 {
     int r = alloc();
-    fprintf(Outfile, "\tmovabsq $%lld, %s\n", (long long)x, reg[r]);
+    cgsetint(r, x);
     return r;
 }
 int cgadd(int a, int b)
@@ -161,7 +177,7 @@ void cgpostamble(void)
     if (!WindowsTarget)
         fputs("\t.section .note.GNU-stack,\"\",@progbits\n", Outfile);
 }
-void cgfuncpreamble(char *name, int locals, const char *trace)
+static void function_preamble(char *name, int locals, const char *trace, int thunk)
 {
     stack_depth = 0;
     freeall_registers();
@@ -174,17 +190,44 @@ void cgfuncpreamble(char *name, int locals, const char *trace)
         fprintf(Outfile, "\t.section %s,\"xr\",discard,%s\n", current_section, name);
     else
         fprintf(Outfile, "\t.section %s,\"ax\",@progbits\n\t.type %s, @function\n", current_section, name);
+    // A spawned listener subscribes before its first scheduling slice.
+    frame_name = next_label();
+    listens = 0;
+    fprintf(Outfile, "\t.byte .Llistens%d\n", frame_name);
     fprintf(Outfile, "\t.globl %s\n%s:\n\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n", name, name);
     if (frame)
         fprintf(Outfile, "\tsubq $%d, %%rsp\n", frame);
-    for (int i = 0; i < NSYMBOLS; i++)
-        if (Gsym[i].class == C_PARAM)
-            fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", arg[-Gsym[i].posn / 8 - 1], Gsym[i].posn);
-    frame_name = next_label();
+    if (!strcmp(name, "main"))
+        fprintf(Outfile, "\tmovl $.Llistens%d, %%edi\n\tcall kyoto_subscribe_main\n", frame_name);
+    if (thunk)
+        fputs("\tmovq %rdi, -8(%rbp)\n", Outfile);
+    else
+        for (int i = 0; i < NSYMBOLS; i++)
+            if (Gsym[i].class == C_PARAM)
+            {
+                int index = -Gsym[i].posn / 8 - 1;
+                if (index < 6)
+                    fprintf(Outfile, "\tmovq %s, %d(%%rbp)\n", arg[index], Gsym[i].posn);
+                else
+                    fprintf(Outfile, "\tmovq %d(%%rbp), %%rax\n\tmovq %%rax, %d(%%rbp)\n",
+                            16 + 8 * (index - 6), Gsym[i].posn);
+            }
     frame_trace = trace;
     fprintf(Outfile, "\tleaq %d(%%rbp), %%rdi\n\tleaq .Lframe%d(%%rip), %%rsi\n\tcall kyoto_enter\n",
             record, frame_name);
 }
+void cgfuncpreamble(char *name, int locals, const char *trace)
+{
+    function_preamble(name, locals, trace, 0);
+}
+
+int cgthunkpreamble(char *name, const char *trace)
+{
+    // Synthetic stringable thunks have no C_PARAM symbol to save the receiver.
+    function_preamble(name, 8, trace, 1);
+    return cgloadslot(-8);
+}
+
 void cgfuncpostamble(int return_type)
 {
     if (stack_depth)
@@ -193,6 +236,7 @@ void cgfuncpostamble(int return_type)
     if (return_type == TYPE_VOID)
         fputs("\txorl %eax, %eax\n", Outfile);
     fputs("\tleave\n\tret\n", Outfile);
+    fprintf(Outfile, "\t.set .Llistens%d, %d\n", frame_name, listens);
     fprintf(Outfile, ".Lframe%d:\n", frame_name);
     for (const unsigned char *p = (const unsigned char *)frame_trace; *p; p++)
         fprintf(Outfile, "\t.byte %u\n", *p);
@@ -242,10 +286,16 @@ int cgaddress(int id)
 }
 int cgderef(int r, int type)
 {
-    if (type == TYPE_U8 || type == TYPE_BOOL)
+    if (type == TYPE_I8)
+        fprintf(Outfile, "\tmovsbq (%s), %s\n", reg[r], reg[r]);
+    else if (type_size(type) == 1)
         fprintf(Outfile, "\tmovzbq (%s), %s\n", reg[r], reg[r]);
+    else if (type_size(type) == 2)
+        fprintf(Outfile, "\t%s (%s), %s\n", type == TYPE_I16 ? "movswq" : "movzwq", reg[r], reg[r]);
     else if (type == TYPE_I32)
         fprintf(Outfile, "\tmovslq (%s), %s\n", reg[r], reg[r]);
+    else if (type_size(type) == 4)
+        fprintf(Outfile, "\tmovl (%s), %s\n", reg[r], reg32[r]);
     else
         fprintf(Outfile, "\tmovq (%s), %s\n", reg[r], reg[r]);
     return r;
@@ -255,14 +305,22 @@ int cgstorderef(int value, int address, int type)
     normalize(value, type);
     if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE)
         fprintf(Outfile, "\tmovq %s, %%rdi\n\tmovq %s, %%rsi\n\tmovq $%d, %%rcx\n\trep movsb\n", reg[address], reg[value], struct_size(type - TYPE_STRUCT_BASE));
-    else if (type == TYPE_U8 || type == TYPE_BOOL)
+    else if (type_size(type) == 1)
         fprintf(Outfile, "\tmovb %s, (%s)\n", byte[value], reg[address]);
-    else if (type == TYPE_I32)
+    else if (type_size(type) == 2)
+        fprintf(Outfile, "\tmovw %s, (%s)\n", reg16[value], reg[address]);
+    else if (type_size(type) == 4)
         fprintf(Outfile, "\tmovl %s, (%s)\n", reg32[value], reg[address]);
     else
         fprintf(Outfile, "\tmovq %s, (%s)\n", reg[value], reg[address]);
     release(address);
     return value;
+}
+int cgfloatneg(int r, int type)
+{
+    fprintf(Outfile, "\tbtc%s $%d, %s\n", type == TYPE_F32 ? "l" : "q",
+            type == TYPE_F32 ? 31 : 63, type == TYPE_F32 ? reg32[r] : reg[r]);
+    return r;
 }
 int cgscale(int r, int size)
 {
@@ -429,7 +487,7 @@ void cgqueuecall(int argc, const char *runtime)
 void cgpoll(void)
 {
     int done = next_label();
-    fprintf(Outfile, "\tcmpl $0, __kyoto_gc_requested(%%rip)\n\tje L%d\n", done);
+    fprintf(Outfile, "\tcmpl $0, __kyoto_poll_flags(%%rip)\n\tje L%d\n", done);
     int saved = cgsave();
     if (stack_depth & 1)
         fputs("\tsubq $8, %rsp\n", Outfile);
@@ -470,19 +528,43 @@ void cglabel(int l) { fprintf(Outfile, "L%d:\n", l); }
 void cgjump(int l) { fprintf(Outfile, "\tjmp L%d\n", l); }
 int cgcall(char *name, int argc)
 {
-    if (argc > 6)
-        fatalf("at most six call arguments\n");
-    for (int i = argc - 1; i >= 0; i--)
-        fprintf(Outfile, "\tpopq %s\n", arg[i]);
-    stack_depth -= argc;
-    if (stack_depth & 1)
-        fputs("\tsubq $8, %rsp\n", Outfile);
-    fprintf(Outfile, "\tcall %s\n", name);
-    if (stack_depth & 1)
-        fputs("\taddq $8, %rsp\n", Outfile);
-    int r = alloc();
-    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[r]);
-    return r;
+    if (name && !strcmp(name, "kyoto_wait_panic"))
+        listens = 1;
+    int indirect = !name;
+    int consumed = argc + indirect;
+    int extra = argc > 6 ? argc - 6 : 0;
+    int cleanup;
+    if (extra)
+    {
+        // Evaluation pushes left to right. Duplicate only overflow arguments
+        // in reverse order, keeping argument seven at the top of the stack.
+        fputs("\tmovq %rsp, %r11\n", Outfile);
+        for (int i = 0; i < 6; i++)
+            fprintf(Outfile, "\tmovq %d(%%r11), %s\n", 8 * (argc - i - 1), arg[i]);
+        if (indirect)
+            fprintf(Outfile, "\tmovq %d(%%r11), %%rax\n", 8 * argc);
+        int pad = (stack_depth + extra) & 1;
+        if (pad)
+            fputs("\tsubq $8, %rsp\n", Outfile);
+        for (int i = 0; i < extra; i++)
+            fprintf(Outfile, "\tpushq %d(%%r11)\n", 8 * i);
+        cleanup = consumed + extra + pad;
+    }
+    else
+    {
+        for (int i = argc - 1; i >= 0; i--)
+            fprintf(Outfile, "\tpopq %s\n", arg[i]);
+        if (indirect)
+            fputs("\tpopq %rax\n", Outfile);
+        cleanup = (stack_depth - consumed) & 1;
+        if (cleanup)
+            fputs("\tsubq $8, %rsp\n", Outfile);
+    }
+    stack_depth -= consumed;
+    fprintf(Outfile, "\tcall %s\n", indirect ? "*%rax" : name);
+    if (cleanup)
+        fprintf(Outfile, "\taddq $%d, %%rsp\n", cleanup * 8);
+    return cgcallresult();
 }
 int cgloadfuncaddress(char *name)
 {
@@ -490,34 +572,19 @@ int cgloadfuncaddress(char *name)
     fprintf(Outfile, "\tleaq %s(%%rip), %s\n", name, reg[r]);
     return r;
 }
-int cgloadarg(int index)
-{
-    int r = alloc();
-    fprintf(Outfile, "\tmovq %s, %s\n", arg[index], reg[r]);
-    return r;
-}
 int cgcallindirect(int argc)
 {
-    if (argc > 6)
-        fatalf("at most six call arguments\n");
-    for (int i = argc - 1; i >= 0; i--)
-        fprintf(Outfile, "\tpopq %s\n", arg[i]);
-    fputs("\tpopq %rax\n", Outfile);
-    stack_depth -= argc + 1;
-    if (stack_depth & 1)
-        fputs("\tsubq $8, %rsp\n", Outfile);
-    fputs("\tcall *%rax\n", Outfile);
-    if (stack_depth & 1)
-        fputs("\taddq $8, %rsp\n", Outfile);
-    int r = alloc();
-    fprintf(Outfile, "\tmovq %%rax, %s\n", reg[r]);
-    return r;
+    return cgcall(NULL, argc);
 }
 int cgsyscall(int argc)
 {
     if (argc < 1 || argc > 7)
         fatalf("syscall expects 1..7 arguments\n");
     cgqueuecall(argc - 1, "kyoto_syscall");
+    return cgcallresult();
+}
+int cgcallresult(void)
+{
     int out = alloc();
     fprintf(Outfile, "\tmovq %%rax, %s\n", reg[out]);
     return out;
@@ -528,6 +595,7 @@ void cgreturn(int r, int l, int type)
     {
         normalize(r, type);
         fprintf(Outfile, "\tmovq %s, %%rax\n", reg[r]);
+        release(r);
     }
     cgjump(l);
 }

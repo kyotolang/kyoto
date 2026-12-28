@@ -1,0 +1,183 @@
+import std::testing;
+import std::unsafe::mem;
+
+struct vector<T> {
+    private values: *T;
+    private size: i64;
+    private slots: i64;
+}
+
+function new<T>() -> *vector<T> {
+    return &vector<T>{};
+}
+
+function (items: *vector<T>) length() -> i64 {
+    return items.size;
+}
+
+function (items: *vector<T>) capacity() -> i64 {
+    return items.slots;
+}
+
+function (items: *vector<T>) is_empty() -> bool {
+    return items.size == 0;
+}
+
+function (items: *vector<T>) reserve(minimum: i64) {
+    if (minimum < 0) {
+        panic("vector capacity must be nonnegative");
+    }
+    if (minimum <= items.slots) {
+        return;
+    }
+    val stride = mem::item_size<T>();
+    val limit = 9223372036854775807 / stride;
+    if (minimum > limit) {
+        panic("vector capacity overflow");
+    }
+    var capacity = minimum;
+    if (items.slots <= limit / 2) {
+        val doubled = items.slots * 2;
+        if (doubled > capacity) {
+            capacity = doubled;
+        }
+    }
+    unsafe {
+        val next = alloc<T>(capacity);
+        if (items.size > 0) {
+            val destination = mem::item_bytes(next, 0);
+            val source = mem::item_bytes(items.values, 0);
+            mem::mem_move(destination, source, items.size * stride);
+        }
+        items.values = next;
+    }
+    items.slots = capacity;
+}
+
+function (items: *vector<T>) append(value: T) -> i64 {
+    if (items.size == items.slots) {
+        items.reserve(items.size + 1);
+    }
+    unsafe {
+        val data = items.values;
+        data[items.size] = value;
+    }
+    items.size = items.size + 1;
+    return items.size;
+}
+
+function (items: *vector<T>) insert(index: i64, value: T) -> i64 {
+    if (index < 0 || index > items.size) {
+        panic("vector index out of bounds");
+    }
+    if (items.size == items.slots) {
+        items.reserve(items.size + 1);
+    }
+    unsafe {
+        if (index < items.size) {
+            val stride = mem::item_size<T>();
+            val source = mem::item_bytes(items.values, index);
+            mem::mem_move(source + stride, source, (items.size - index) * stride);
+        }
+        val data = items.values;
+        data[index] = value;
+    }
+    items.size = items.size + 1;
+    return items.size;
+}
+
+function (items: *vector<T>) remove(index: i64) -> i64 {
+    items.check_index(index);
+    val last = items.size - 1;
+    unsafe {
+        val data = mem::item_bytes(items.values, 0);
+        val stride = mem::item_size<T>();
+        val tail = last - index;
+        if (tail > 0) {
+            val destination = data + index * stride;
+            mem::mem_move(destination, destination + stride, tail * stride);
+        }
+        mem::mem_zero(data + last * stride, stride);
+    }
+    items.size = last;
+    return last;
+}
+
+function (items: *vector<T>) pop() -> T {
+    val last = items.size - 1;
+    val value = items.get(last);
+    items.remove(last);
+    return value;
+}
+
+function (items: *vector<T>) clear() {
+    if (items.size > 0) {
+        unsafe {
+            val data = mem::item_bytes(items.values, 0);
+            mem::mem_zero(data, items.size * mem::item_size<T>());
+        }
+    }
+    items.size = 0;
+}
+
+private function (items: *vector<T>) check_index(index: i64) {
+    if (index < 0 || index >= items.size) {
+        panic("vector index out of bounds");
+    }
+}
+
+function (items: *vector<T>) get(index: i64) -> T {
+    items.check_index(index);
+    unsafe {
+        return items.values[index];
+    }
+}
+
+function (items: *vector<T>) set(index: i64, value: T) {
+    items.check_index(index);
+    unsafe {
+        val data = items.values;
+        data[index] = value;
+    }
+}
+
+function size_Test() {
+    val t = new<i64>();
+    testing::assert_eq(t.size, 0);
+
+    t.append(1);
+
+    testing::assert_eq(t.size, 1);
+
+    testing::assert_eq(0, t.remove(0));
+    testing::assert_eq(0, t.length());
+
+    for (i64 i in 0..5) {
+        t.append(i);
+    }
+
+    testing::assert_eq(5, t.length());
+}
+
+function unused_slots_Test() {
+    val items = new<*vector<i64>>();
+    items.reserve(4);
+    items.append(new<i64>());
+    items.append(new<i64>());
+    items.remove(0);
+    unsafe {
+        testing::assert(items.values[1] == null, "remove must clear its vacated slot");
+    }
+    val removed = items.pop();
+    testing::assert(removed != null, "pop must return the previous last reference");
+    unsafe {
+        testing::assert(items.values[0] == null, "pop must clear its vacated slot");
+    }
+    items.append(removed);
+    items.append(new<i64>());
+    items.clear();
+    unsafe {
+        testing::assert(items.values[0] == null, "clear must release the first reference");
+        testing::assert(items.values[1] == null, "clear must release the second reference");
+    }
+}

@@ -210,7 +210,7 @@ static void find_stdlib(void)
 struct local_context
 {
     struct symtable *locals;
-    int first, function, offset, unsafe_depth, loop_depth, global_limit;
+    int first, function, offset, unsafe_depth, loop_depth, switch_depth, global_limit;
     const generic_method_scope *scope;
     const struct local_context *outer;
 };
@@ -221,7 +221,7 @@ static struct local_context suspend_locals(void)
 {
     struct local_context context = {
         .first = Locls + 1, .function = Functionid, .offset = LocalOffset,
-        .unsafe_depth = UnsafeDepth, .loop_depth = LoopDepth,
+        .unsafe_depth = UnsafeDepth, .loop_depth = LoopDepth, .switch_depth = SwitchDepth,
         .global_limit = GlobalSymbolLimit, .scope = set_generic_method_scope(NULL),
         .outer = capture_scope,
     };
@@ -238,7 +238,7 @@ static struct local_context suspend_locals(void)
         GlobalSymbolLimit = Locls;
     Locls = NSYMBOLS - 1;
     Functionid = -1;
-    LocalOffset = UnsafeDepth = LoopDepth = 0;
+    LocalOffset = UnsafeDepth = LoopDepth = SwitchDepth = 0;
     capture_scope = NULL;
     return context;
 }
@@ -256,6 +256,7 @@ static void resume_locals(struct local_context context)
     LocalOffset = context.offset;
     UnsafeDepth = context.unsafe_depth;
     LoopDepth = context.loop_depth;
+    SwitchDepth = context.switch_depth;
     GlobalSymbolLimit = context.global_limit;
     set_generic_method_scope(context.scope);
     capture_scope = context.outer;
@@ -285,12 +286,18 @@ int resolve_name(const char *name)
             return findglob("std__string__string");
         if (!strcmp(name, "stringable"))
             return findglob("std__string__stringable");
+        if (!strcmp(name, "panic_event"))
+            return findglob("panic_event");
+        if (!strcmp(name, "recover"))
+            return findglob("std__string__recover");
         return -1;
     }
     if (!strcmp(name, "string"))
         return findglob("std__string__string");
     if (!strcmp(name, "stringable"))
         return findglob("std__string__stringable");
+    if (!strcmp(name, "recover"))
+        return findglob("std__string__recover");
     return findglob((char *)name);
 }
 
@@ -588,7 +595,7 @@ static int checked_declaration(int declaration)
     freeloclsyms();
     Functionid = -1;
     UnsafeDepth = 0;
-    LoopDepth = 0;
+    LoopDepth = SwitchDepth = 0;
     global_init_offset = offset_before;
     while (declaration == FUNCTION_SIGNATURE && Token.token != T_EOF)
     {
@@ -819,6 +826,21 @@ static void compile_files(char **files, int count, char *assembly)
     if (!realpath(standard_string, canonical_string))
         fatalf("cannot locate %s: %s\n", standard_string, strerror(errno));
     compile_source(canonical_string, "std__string");
+    // Built-in sum types use the ordinary union representation.
+    int result = add_union("$result");
+    add_generic_parameter(result, "T");
+    add_generic_parameter(result, "E");
+    add_union_variant(result, "ok", TYPE_PARAM_BASE);
+    add_union_variant(result, "error", TYPE_PARAM_BASE + 1);
+    int option = add_union("$option");
+    add_generic_parameter(option, "T");
+    add_union_variant(option, "none", TYPE_VOID);
+    add_union_variant(option, "some", TYPE_PARAM_BASE);
+    int event = add_struct("panic_event", "");
+    int string_type = TYPE_STRUCT_BASE + findglob("std__string__string");
+    add_field(event, "message", string_type, 0, (source_span){0});
+    add_field(event, "stack_trace", string_type, 0, (source_span){0});
+    add_field(event, "coroutine_id", TYPE_U64, 0, (source_span){0});
     for (int file = 0; file < count; file++)
     {
         char path[PATH_MAX];

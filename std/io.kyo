@@ -1,11 +1,35 @@
 import std::string;
+import std::unsafe::mem;
+
+function read_all() -> result<string, i64> {
+    unsafe {
+        var capacity = 4096;
+        var used = 0;
+        var data = alloc<u8>(capacity);
+        while (true) {
+            if (used == capacity) {
+                if (capacity > 9223372036854775807 / 2) {
+                    return result<string, i64>::error(-1);
+                }
+                capacity = capacity * 2;
+                val larger = alloc<u8>(capacity);
+                mem::mem_move(larger, data, used);
+                data = larger;
+            }
+            val count = __runtime_read(0, data + used, capacity - used);
+            if (count < 0) { return result<string, i64>::error(count); }
+            if (count == 0) {
+                return result<string, i64>::ok(string::from_bytes(data, used));
+            }
+            used = used + count;
+        }
+    }
+}
 
 unsafe function write(fd: i64, buf: *u8, len: i64) -> i64 {
     return __runtime_write(fd, buf, len);
 }
 
-// Prints a string without adding a newline.
-// Returns bytes written, or a negative syscall error.
 function print(text: string) -> i64 {
     i64 length = string::size(text);
     i64 written = 0;

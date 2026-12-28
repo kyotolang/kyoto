@@ -1,0 +1,151 @@
+import std::containers::vector;
+import std::sync;
+import std::testing;
+
+var cleanups = 0;
+
+function cleanup() { cleanups = cleanups + 1; }
+
+function leaf() {
+    defer cleanup();
+    testing::assert_eq(4, 8, "request failed");
+}
+
+function request() {
+    defer cleanup();
+    leaf();
+}
+
+function successful() {
+    testing::assert_eq(4, 4, "a successful assertion must not panic");
+}
+
+function nested() {
+    val inner = recover(request);
+    testing::assert(inner.is_caught, "nested recovery must catch the closest panic");
+    panic("outer failure");
+}
+
+function panic_with(message: string) {
+    panic(message);
+}
+
+function panic_in_cleanup() {
+    defer cleanup();
+    defer panic_with("cleanup failure");
+    panic("initial failure");
+}
+
+function parked_handler(gate: *sync::wait_group, arrived: *sync::wait_group) {
+    arrived.done();
+    gate.wait();
+    panic("request on worker");
+}
+
+function concurrent_request(group: *sync::wait_group, gate: *sync::wait_group, arrived: *sync::wait_group) {
+    defer group.done();
+    val result = recover(parked_handler(gate, arrived));
+    if (!result.is_caught || result.caught != "request on worker") {
+        panic("worker recovery failed");
+    }
+}
+
+struct request_state { phase: i64; }
+
+function (state: *request_state) finish() {
+    state.phase = state.phase + 1;
+}
+
+function detached_request(state: *request_state, group: *sync::wait_group, value: i64) {
+    defer group.done();
+    defer state.finish();
+    state.phase = value;
+    panic("detached request failed");
+}
+
+function test_numbers() {
+    val a: i8 = -128;
+    val b: i16 = -32768;
+    val c: i32 = -2147483648;
+    val d: i64 = -9223372036854775808;
+    val e: u8 = 255;
+    val f: u16 = 65535;
+    val g: u32 = 4294967295;
+    u64 h = 18446744073709551615;
+    testing::assert(a < 0 && b < 0, "narrow signed integers need sign extension");
+    testing::assert(c < 0 && d < 0, "wide signed integers need sign extension");
+    testing::assert_eq("255", e.to_string());
+    testing::assert_eq("65535", f.to_string());
+    testing::assert_eq("4294967295", g.to_string());
+    testing::assert_eq("18446744073709551615", h.to_string());
+    testing::assert(h > 9223372036854775807, "u64 comparison must be unsigned");
+    u64 quotient = 9223372036854775807;
+    u64 remainder = 1;
+    testing::assert_eq(quotient, h / 2);
+    testing::assert_eq(remainder, h % 2);
+
+    val words = vector::new<i16>();
+    words.append(b);
+    words.append(42);
+    testing::assert_eq(b, words.get(0));
+    testing::assert_eq<i16>(42, words.pop());
+
+    val small: f32 = 1.5;
+    val another: f32 = 2;
+    val large: f64 = 25e-1;
+    testing::assert_eq(3.0, small * another + 0.0);
+    testing::assert_eq(4.0, large + small);
+    testing::assert_eq(-2.5, -large);
+    testing::assert_eq("1.5", small.to_string());
+    testing::assert_eq("2.5", large.to_string());
+    testing::assert(-0.0 == 0.0, "floating-point zeros must compare equal");
+    val nan = 0.0 / 0.0;
+    testing::assert(nan != nan, "NaN must compare unequal");
+    val decimals = vector::new<f32>();
+    decimals.append(small);
+    decimals.append(another);
+    testing::assert_eq(small, decimals.get(0));
+    testing::assert_eq(another, decimals.pop());
+}
+
+function main() {
+    test_numbers();
+    val response: recover = recover(request);
+    testing::assert(response.is_caught, "recover must catch a panic");
+    testing::assert_eq("request failed", response.caught);
+    testing::assert_eq(2, cleanups);
+    val success = recover(successful);
+    testing::assert(success.is_ok, "normal callback return must be successful");
+    val outer = recover(nested);
+    testing::assert(outer.is_caught, "outer recovery must still be active");
+    testing::assert_eq("outer failure", outer.caught);
+    testing::assert_eq(4, cleanups);
+    val cleanupFailure = recover(panic_in_cleanup());
+    testing::assert(cleanupFailure.is_caught, "panic during defer must be recoverable");
+    testing::assert_eq("cleanup failure", cleanupFailure.caught);
+    testing::assert_eq(5, cleanups);
+    val withArguments = recover(panic_with("argument forwarded"));
+    testing::assert(withArguments.is_caught, "a protected call must receive its arguments");
+    testing::assert_eq("argument forwarded", withArguments.caught);
+    val group = sync::wait_group();
+    val gate = sync::wait_group();
+    val arrived = sync::wait_group();
+    group.add(16);
+    arrived.add(16);
+    gate.add(1);
+    for (i64 index in 0..16) {
+        spawn concurrent_request(group, gate, arrived);
+    }
+    arrived.wait();
+    gate.done();
+    group.wait();
+
+    val state = &request_state{};
+    var phase = 41;
+    group.add(1);
+    spawn recover(detached_request(state, group, phase));
+    phase = 0;
+    group.wait();
+    testing::assert_eq(42, state.phase, "spawn must capture arguments and run deferred cleanup");
+    spawn recover(successful);
+}

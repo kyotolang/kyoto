@@ -22,14 +22,14 @@ struct layout
     char *generic_names[4];
     int generic_count;
     int generic_origin;
-    int generic_args[4];
+    int generic_args[4], constraints[4];
 };
 static struct layout layouts[NSYMBOLS];
 static int active_generic_struct = -1;
 static const generic_method_scope *active_generic_method;
-static struct { char *names[32]; int count; } enum_variants[NSYMBOLS];
+static struct { char **names; int count, capacity; } enum_variants[NSYMBOLS];
 static struct { char *names[32]; int types[32]; int count; } union_variants[NSYMBOLS];
-static struct { char *names[16]; int params[16][5], counts[16], results[16], count; } interface_methods[NSYMBOLS];
+static struct { char *names[16]; int params[16][MAX_PARAMS - 1], counts[16], results[16], count; } interface_methods[NSYMBOLS];
 static source_symbol *declarations;
 static source_reference *references;
 static source_import *imports;
@@ -230,6 +230,26 @@ int add_struct(char *name, const char *owner)
 }
 void begin_generic_struct(int id) { active_generic_struct = id; }
 void end_generic_struct(void) { active_generic_struct = -1; }
+void constrain_parameter(int id, int constraint)
+{
+    layouts[id].constraints[layouts[id].generic_count - 1] = constraint;
+}
+
+void check_constraint(int constraint, int type)
+{
+    if (!constraint || is_type_parameter(type))
+        return;
+    if (constraint == CONSTRAINT_STRINGABLE)
+    {
+        if (!type_compatible(TYPE_INTERFACE_BASE + findglob("std__string__stringable"), type))
+            fatalf("%s does not satisfy stringable on line %d\n", type_name(type), Line);
+        return;
+    }
+    if (!(is_integer(type) || is_float(type) || type == TYPE_BOOL || is_enum(type) ||
+          is_pointer(type) || is_function_type(type) || type == TYPE_STRUCT_BASE + findglob("std__string__string")))
+        fatalf("%s does not satisfy comparable on line %d\n", type_name(type), Line);
+}
+
 void add_generic_parameter(int id, const char *name)
 {
     struct layout *layout = &layouts[id];
@@ -273,6 +293,20 @@ int generic_struct_arguments(int id, int *args)
     return count;
 }
 
+int generic_struct_origin(int id) { return layouts[id].generic_origin; }
+
+int callable_symbol(int id)
+{
+    if (id < 0 || Gsym[id].stype != S_STRUCT)
+        return id;
+    char name[TEXTLEN + 1];
+    int length = snprintf(name, sizeof(name), "%s$factory", Gsym[id].name);
+    if (length < 0 || length >= (int)sizeof(name))
+        return id;
+    int factory = findglob(name);
+    return factory < 0 ? id : factory;
+}
+
 int has_type_parameter(int type)
 {
     if (is_type_parameter(type))
@@ -286,9 +320,9 @@ int has_type_parameter(int type)
                 return 1;
         return has_type_parameter(function_result_type(type));
     }
-    if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE)
+    if (is_union(type) || (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE))
     {
-        int args[4], count = generic_struct_arguments(type - TYPE_STRUCT_BASE, args);
+        int args[4], count = generic_struct_arguments(type - (is_union(type) ? TYPE_UNION_BASE : TYPE_STRUCT_BASE), args);
         for (int i = 0; i < count; i++)
             if (has_type_parameter(args[i]))
                 return 1;
@@ -309,21 +343,22 @@ int substitute_type(int type, const int *args, int count)
         return pointer_to(substitute_type(value_at(type), args, count));
     if (is_function_type(type))
     {
-        int params[6], param_count = function_param_count(type);
+        int params[MAX_PARAMS], param_count = function_param_count(type);
         for (int i = 0; i < param_count; i++)
             params[i] = substitute_type(function_param_type(type, i), args, count);
         return function_type(params, param_count, substitute_type(function_result_type(type), args, count),
                              function_is_unsafe(type));
     }
-    if (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE)
+    if (is_union(type) || (type >= TYPE_STRUCT_BASE && type < TYPE_STRUCT_POINTER_BASE))
     {
-        int id = type - TYPE_STRUCT_BASE, origin = layouts[id].generic_origin;
+        int base = is_union(type) ? TYPE_UNION_BASE : TYPE_STRUCT_BASE;
+        int id = type - base, origin = layouts[id].generic_origin;
         if (origin)
         {
             int nested[4], nested_count = generic_struct_arguments(id, nested);
             for (int i = 0; i < nested_count; i++)
                 nested[i] = substitute_type(nested[i], args, count);
-            return TYPE_STRUCT_BASE + instantiate_struct(origin - 1, nested, nested_count);
+            return base + instantiate_struct(origin - 1, nested, nested_count);
         }
     }
     return type;
@@ -333,6 +368,8 @@ int instantiate_struct(int id, const int *args, int count)
 {
     if (count != layouts[id].generic_count || !count)
         fatalf("wrong number of generic arguments for %s\n", Gsym[id].name);
+    for (int i = 0; i < count; i++)
+        check_constraint(layouts[id].constraints[i], args[i]);
     for (int i = 0; i < Globs; i++)
         if (layouts[i].generic_origin == id + 1 &&
             !memcmp(layouts[i].generic_args, args, count * sizeof(int)))
@@ -348,7 +385,11 @@ int instantiate_struct(int id, const int *args, int count)
             fatalf("generic instance name too long\n");
         length += added;
     }
-    int instance = add_struct(name, layouts[id].owner);
+    int instance = Gsym[id].stype == S_UNION ? add_union(name) : add_struct(name, layouts[id].owner);
+    if (Gsym[id].stype == S_UNION)
+        for (int i = 0; i < union_variant_count(id); i++)
+            add_union_variant(instance, union_variant_name(id, i),
+                              substitute_type(union_variant_type(id, i), args, count));
     struct layout *target = &layouts[instance];
     target->generic_origin = id + 1;
     memcpy(target->generic_args, args, count * sizeof(int));
@@ -365,11 +406,20 @@ int add_enum(char *name)
 void add_enum_variant(int id, const char *name)
 {
     int count = enum_variants[id].count;
-    if (count == 32)
-        fatalf("too many variants in %s\n", Gsym[id].name);
     if (enum_variant_value(id, name) >= 0)
         fatalf("duplicate variant %s in %s\n", name, Gsym[id].name);
+    if (count == enum_variants[id].capacity)
+    {
+        int capacity = count ? count * 2 : 8;
+        char **names = realloc(enum_variants[id].names, capacity * sizeof(*names));
+        if (!names)
+            fatalf("out of memory growing enum %s\n", Gsym[id].name);
+        enum_variants[id].names = names;
+        enum_variants[id].capacity = capacity;
+    }
     enum_variants[id].names[count] = strdup(name);
+    if (!enum_variants[id].names[count])
+        fatalf("out of memory adding enum variant\n");
     enum_variants[id].count++;
 }
 int enum_variant_value(int id, const char *name)
@@ -424,7 +474,7 @@ int interface_method(int id, const char *name)
 void add_interface_method(int id, const char *name, const int *params, int count, int result)
 {
     int method = interface_methods[id].count;
-    if (method == 16 || count > 5 || interface_method(id, name) >= 0)
+    if (method == 16 || count >= MAX_PARAMS || interface_method(id, name) >= 0)
         fatalf("invalid interface method %s\n", name);
     interface_methods[id].names[method] = strdup(name);
     memcpy(interface_methods[id].params[method], params, count * sizeof(int));
@@ -443,8 +493,8 @@ int find_string_override(int type)
     int base = pointer ? value_at(type) : type;
     if (base < TYPE_STRUCT_BASE || base >= TYPE_STRUCT_BASE + NSYMBOLS)
         return -1;
-    int id = find_method(base - TYPE_STRUCT_BASE, "toString", pointer);
-    return id >= 0 ? id : find_method(base - TYPE_STRUCT_BASE, "toString", !pointer);
+    int id = find_method(base - TYPE_STRUCT_BASE, "to_string", pointer);
+    return id >= 0 ? id : find_method(base - TYPE_STRUCT_BASE, "to_string", !pointer);
 }
 
 const char *struct_display_name(int id)
@@ -458,6 +508,8 @@ const char *struct_display_name(int id)
 int interface_implementation(int id, int method, int struct_id)
 {
     int implementation = find_method(struct_id, interface_methods[id].names[method], 1);
+    if (implementation < 0)
+        implementation = find_method(struct_id, interface_methods[id].names[method], 0);
     if (implementation < 0 || Gsym[implementation].method_private || Gsym[implementation].unsafe_fn ||
         Gsym[implementation].nparams != interface_methods[id].counts[method] + 1 ||
         Gsym[implementation].type != interface_methods[id].results[method])
@@ -562,7 +614,7 @@ int findlocl(char *s)
 {
     for (int i = Locls + 1; i < NSYMBOLS; i++)
     {
-        if (Gsym[i].name != NULL && *s == *Gsym[i].name && !strcmp(s, Gsym[i].name))
+        if (!Gsym[i].out_of_scope && Gsym[i].name != NULL && *s == *Gsym[i].name && !strcmp(s, Gsym[i].name))
             return i;
     }
     return -1;
@@ -651,6 +703,15 @@ void rollback_globals(int count)
     {
         for (int field = 0; field < layouts[i].count; field++)
             free(layouts[i].fields[field].name);
+        for (int j = 0; j < layouts[i].generic_count; j++)
+            free(layouts[i].generic_names[j]);
+        for (int j = 0; j < enum_variants[i].count; j++)
+            free(enum_variants[i].names[j]);
+        free(enum_variants[i].names);
+        memset(&enum_variants[i], 0, sizeof(enum_variants[i]));
+        for (int j = 0; j < union_variants[i].count; j++)
+            free(union_variants[i].names[j]);
+        memset(&union_variants[i], 0, sizeof(union_variants[i]));
         memset(&layouts[i], 0, sizeof(layouts[i]));
         free(Gsym[i].name);
         free(Gsym[i].method_name);

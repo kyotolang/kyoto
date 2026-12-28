@@ -1,0 +1,11 @@
+import std::atomic;
+
+unsafe function wait_until(address: *i64, value: i64) {
+    while (atomic::load(address) != value) {
+        val ignored = __runtime_park_until(address, value);
+    }
+}
+
+unsafe function wake_value(address: *i64, value: i64) {
+    val ignored = __runtime_wake_value(address, value);
+}

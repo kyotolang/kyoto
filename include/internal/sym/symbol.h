@@ -100,11 +100,16 @@ const char *struct_field_name(int id, int field);
 int struct_size(int id);
 void begin_generic_struct(int id);
 void end_generic_struct(void);
+enum { CONSTRAINT_NONE, CONSTRAINT_STRINGABLE, CONSTRAINT_COMPARABLE };
+void check_constraint(int constraint, int type);
+void constrain_parameter(int id, int constraint);
 void add_generic_parameter(int id, const char *name);
 int resolve_generic_parameter(const char *name);
 int generic_parameter_count(int id);
 int instantiate_struct(int id, const int *args, int count);
 int generic_struct_arguments(int id, int *args);
+int generic_struct_origin(int id);
+int callable_symbol(int id);
 int has_type_parameter(int type);
 int substitute_type(int type, const int *args, int count);
 

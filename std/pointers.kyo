@@ -1,6 +1,6 @@
 import std::string;
 
-function getI64(value: *i64) -> i64 {
+function get_i64(value: *i64) -> i64 {
     if (value == null) {
         return 0;
     }
@@ -14,7 +14,7 @@ function getI64(value: *i64) -> i64 {
     return unreferenced;
 }
 
-function toI64OrNull(value: i64) -> *i64 {
+function to_i64_or_null(value: i64) -> *i64 {
     if (value == 0) {
         return null;
     }
@@ -28,7 +28,7 @@ function toI64OrNull(value: i64) -> *i64 {
     return referenced;
 }
 
-function toStringOrNull(value: string) -> *string {
+function to_string_or_null(value: string) -> *string {
     if (string::equals(value, "")) {
         return null;
     }

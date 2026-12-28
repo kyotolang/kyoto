@@ -21,10 +21,22 @@ void parse_type_arguments(int *args, int count)
     match(T_GT, ">");
 }
 
+int builtin_union(const char *name)
+{
+    if (!strcmp(name, "result"))
+        return findglob("$result");
+    if (!strcmp(name, "option"))
+        return findglob("$option");
+    return -1;
+}
+
 int parse_generic_instance(int id)
 {
     int args[4], count = generic_parameter_count(id);
     parse_type_arguments(args, count);
+    for (int i = 0; i < count; i++)
+        if (args[i] == TYPE_VOID)
+            fatalf("void generic argument on line %d\n", Line);
     return instantiate_struct(id, args, count);
 }
 
@@ -43,11 +55,11 @@ int parse_type(void)
             scan(&Token);
         match(T_FUNCTION, "function");
         match(T_LPAREN, "(");
-        int params[6], count = 0;
+        int params[MAX_PARAMS], count = 0;
         while (Token.token != T_RPAREN)
         {
-            if (count == 6)
-                fatalf("at most six function parameters are supported\n");
+            if (count == MAX_PARAMS)
+                fatalf("at most 32 function parameters are supported\n");
             params[count++] = parse_type();
             if (Token.token != T_COMMA)
                 break;
@@ -74,7 +86,9 @@ int parse_type(void)
             type = parameter;
             goto type_suffix;
         }
-        if (Token.token == T_SCOPE)
+        if (Token.token == T_LT && builtin_union(name) >= 0)
+            id = builtin_union(name);
+        else if (Token.token == T_SCOPE)
         {
             scan(&Token);
             if (Token.token != T_IDENT)
@@ -91,7 +105,7 @@ int parse_type(void)
             fatalf("unknown type %s on line %d\n", name, Line);
         }
         reference_symbol(id, name_span);
-        if (Gsym[id].stype == S_STRUCT && generic_parameter_count(id))
+        if (generic_parameter_count(id))
             id = parse_generic_instance(id);
         type = (Gsym[id].stype == S_ENUM ? TYPE_ENUM_BASE :
                 Gsym[id].stype == S_UNION ? TYPE_UNION_BASE :
@@ -113,6 +127,13 @@ int parse_type(void)
         case T_I64:
             type = TYPE_I64;
             break;
+        case T_I8: type = TYPE_I8; break;
+        case T_I16: type = TYPE_I16; break;
+        case T_U16: type = TYPE_U16; break;
+        case T_U32: type = TYPE_U32; break;
+        case T_U64: type = TYPE_U64; break;
+        case T_F32: type = TYPE_F32; break;
+        case T_F64: type = TYPE_F64; break;
         case T_BOOL:
             type = TYPE_BOOL;
             break;
@@ -168,6 +189,18 @@ static int parse_method_receiver(generic_method_scope *scope, int specialization
     return TYPE_STRUCT_BASE + instantiate_struct(generic, scope->types, scope->count);
 }
 
+int parse_constraint(void)
+{
+    if (Token.token != T_COLON)
+        return CONSTRAINT_NONE;
+    scan(&Token);
+    if (Token.token != T_IDENT || (strcmp(Text, "stringable") && strcmp(Text, "comparable")))
+        fatalf("expected stringable or comparable constraint on line %d\n", Line);
+    int constraint = !strcmp(Text, "comparable") ? CONSTRAINT_COMPARABLE : CONSTRAINT_STRINGABLE;
+    match_ident();
+    return constraint;
+}
+
 static void parse_function_type_parameters(generic_method_scope *scope, const int *args)
 {
     match(T_LT, "<");
@@ -182,12 +215,51 @@ static void parse_function_type_parameters(generic_method_scope *scope, const in
                 fatalf("duplicate generic parameter %s on line %d\n", Text, Line);
         strcpy(scope->names[i], Text);
         scope->types[i] = args ? args[i] : TYPE_PARAM_BASE + i;
+        int constraint = parse_constraint();
+        if (args)
+            check_constraint(constraint, args[i]);
         scope->count++;
         if (Token.token != T_COMMA)
             break;
         scan(&Token);
     }
     match(T_GT, ">");
+}
+
+static int breaks_loop(ast_node *node)
+{
+    if (!node || node->op == A_WHILE || node->op == A_SWITCH)
+        return 0;
+    return node->op == A_BREAK || breaks_loop(node->left) || breaks_loop(node->mid) || breaks_loop(node->right);
+}
+
+static int terminates(ast_node *node)
+{
+    if (!node)
+        return 0;
+    switch (node->op)
+    {
+    case A_RETURN:
+    case A_PANIC:
+        return 1;
+    case A_GLUE:
+        return terminates(node->left) || terminates(node->right);
+    case A_SWITCH:
+    {
+        if (!node->v.intvalue)
+            return 0;
+        for (ast_node *arm = node->mid; arm; arm = arm->right)
+            if (breaks_loop(arm->mid) || !terminates(arm->mid))
+                return 0;
+        return !node->right || (!breaks_loop(node->right) && terminates(node->right));
+    }
+    case A_IF:
+        return terminates(node->mid) && terminates(node->right);
+    case A_WHILE:
+        return node->left->op == A_INTLIT && node->left->v.intvalue && !breaks_loop(node->right);
+    default:
+        return 0;
+    }
 }
 
 ast_node *function_declaration(int specialization, const int *type_args, const char *instance_name, int declaration)
@@ -268,6 +340,19 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
     }
     else
         strcpy(full, Text);
+    int factory_type = -1;
+    if (declaration != FUNCTION_LITERAL && receiver_struct < 0 && !instance_name)
+    {
+        int existing = findglob(full);
+        if (existing >= 0 && Gsym[existing].stype == S_STRUCT)
+        {
+            factory_type = existing;
+            size_t length = strlen(full);
+            if (length + sizeof("$factory") > sizeof(full))
+                fatalf("factory name too long\n");
+            strcpy(full + length, "$factory");
+        }
+    }
     if (receiver_struct < 0 && Token.token == T_LT)
     {
         if (!strcmp(full, "main"))
@@ -310,12 +395,13 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
         params++;
     }
     match(T_LPAREN, "(");
+    ast_node *default_argument = NULL;
     while (Token.token != T_RPAREN)
     {
         char name[TEXTLEN + 1];
         int type;
-        if (params == 6)
-            fatalf("at most six parameters are supported\n");
+        if (params == MAX_PARAMS)
+            fatalf("at most 32 parameters are supported\n");
         source_span param_span = Token.span;
         match_ident();
         strcpy(name, Text);
@@ -326,6 +412,14 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
         if (declaration != FUNCTION_SIGNATURE)
             declare_symbol(param_id, param_span, name);
         params++;
+        if (Token.token == T_ASSIGN)
+        {
+            scan(&Token);
+            default_argument = binexpr(0);
+            if (receiver_struct >= 0 || declaration == FUNCTION_LITERAL || default_argument->op != A_STRLIT ||
+                default_argument->type != type || Token.token != T_RPAREN)
+                fatalf("only the last parameter of a function can have a string literal default\n");
+        }
         if (Token.token != T_COMMA)
             break;
         scan(&Token);
@@ -338,9 +432,30 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
     }
     Gsym[id].type = ret;
     Gsym[id].nparams = params;
-    if (receiver_struct >= 0 && !strcmp(label, "toString") &&
+    if (declaration < 0)
+        Gsym[id].default_argument = default_argument;
+    if (factory_type >= 0 &&
+        (params || scope.count || generic_parameter_count(factory_type) ||
+         ret != pointer_to(TYPE_STRUCT_BASE + factory_type)))
+    {
+        diagnostic_at(name_span);
+        fatalf("a same-name factory must take no arguments and return a pointer to its struct\n");
+    }
+    if (declaration != FUNCTION_LITERAL && !strcmp(label, "new") &&
+        (receiver_struct >= 0 || params || !is_pointer(ret) || value_at(ret) == TYPE_VOID))
+    {
+        diagnostic_at(name_span);
+        fatalf("constructor must be declared as function new() -> *type\n");
+    }
+    if (declaration != FUNCTION_LITERAL && is_pointer(ret) &&
+        (!strncmp(label, "new_", 4) || (!strncmp(label, "new", 3) && label[3] >= 'A' && label[3] <= 'Z')))
+    {
+        diagnostic_at(name_span);
+        fatalf("constructor must be named new\n");
+    }
+    if (receiver_struct >= 0 && !strcmp(label, "to_string") &&
         (is_private || is_unsafe || params != 1 || ret != TYPE_STRUCT_BASE + findglob("std__string__string")))
-        fatalf("toString must be a public, safe method with no arguments returning string\n");
+        fatalf("to_string must be a public, safe method with no arguments returning string\n");
     if (declaration < 0)
     {
         Gsym[id].endlabel = next_label();
@@ -360,11 +475,18 @@ ast_node *function_declaration(int specialization, const int *type_args, const c
     }
     int previous_unsafe = UnsafeDepth;
     UnsafeDepth = is_unsafe;
-    int previous_loop = LoopDepth;
-    LoopDepth = 0;
+    int previous_loop = LoopDepth, previous_switch = SwitchDepth;
+    LoopDepth = SwitchDepth = 0;
+    int diagnostics = DiagnosticCount;
     ast_node *body = compound_statement();
+    if (DiagnosticCount == diagnostics && ret != TYPE_VOID && !terminates(body))
+    {
+        diagnostic_at(name_span);
+        fatalf("missing return in %s: expected %s on every path on line %d\n",
+               label, type_name(ret), name_span.start.line);
+    }
     Gsym[id].size = LocalOffset;
-    LoopDepth = previous_loop;
+    SwitchDepth = previous_switch;
     finish_function(id, ScannerPreviousEnd.offset);
     UnsafeDepth = previous_unsafe;
     LoopDepth = previous_loop;

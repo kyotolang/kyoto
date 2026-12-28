@@ -19,7 +19,7 @@ grep -F '"kind":"hover","label":"double","symbol":"function","type":"i64"' hover
 grep -F '"parameters":[{"name":"value","type":"i64"}]' hover.json >/dev/null
 
 "$compiler" query hover "$root/tests/editor/valid.kyo" 20 19 >unsafe.json
-grep -F '"label":"memset","symbol":"function","type":"*u8","unsafe":true' unsafe.json >/dev/null
+grep -F '"label":"mem_set","symbol":"function","type":"*u8","unsafe":true' unsafe.json >/dev/null
 
 "$compiler" query complete "$root/tests/editor/imports.kyo" 6 18 >alias.json
 grep -F '"kind":"completion","label":"double"' alias.json >/dev/null

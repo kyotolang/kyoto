@@ -28,6 +28,8 @@ typedef enum ast_node_kind
     A_INIT,
     A_GLUE,
     A_IF,
+    A_SWITCH,
+    A_CASE,
     A_WHILE,
     A_PRINT,
     A_FUNCTION,
@@ -61,14 +63,26 @@ typedef enum ast_node_kind
     A_STRINGABLEBOX,
     A_ZEROSTRUCT,
     A_SPAWN,
+    A_RECOVER,
+    A_NUMCAST,
+    A_NUMOP,
+    A_FLOATNEG,
 } ast_node_kind;
 
 enum runtime_call
 {
     RUNTIME_IO_WRITE = 1,
     RUNTIME_IO_EXIT,
+    RUNTIME_IO_READ,
     RUNTIME_MEMMOVE,
     RUNTIME_MEMZERO,
+    RUNTIME_ATOMIC_LOAD,
+    RUNTIME_ATOMIC_STORE,
+    RUNTIME_ATOMIC_EXCHANGE,
+    RUNTIME_ATOMIC_COMPARE_EXCHANGE,
+    RUNTIME_ATOMIC_FETCH_ADD,
+    RUNTIME_PARK_UNTIL,
+    RUNTIME_WAKE_VALUE,
 };
 
 typedef struct ast_node ast_node;

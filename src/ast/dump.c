@@ -12,7 +12,7 @@ static const char *const op_names[] = {
     [A_GT] = "Greater", [A_GE] = "GreaterEqual",
     [A_INTLIT] = "Integer", [A_IDENT] = "Name", [A_LVIDENT] = "Binding",
     [A_ASSIGN] = "Assign", [A_INIT] = "Initialize", [A_GLUE] = "Sequence",
-    [A_IF] = "If", [A_WHILE] = "While", [A_PRINT] = "Print",
+    [A_IF] = "If", [A_SWITCH] = "Switch", [A_CASE] = "Case", [A_WHILE] = "While", [A_PRINT] = "Print",
     [A_FUNCTION] = "Function", [A_RETURN] = "Return", [A_FUNCCALL] = "Call",
     [A_ADDR] = "AddressOf", [A_DEREF] = "Dereference", [A_SCALE] = "Scale",
     [A_STRLIT] = "String", [A_SYSCALL] = "Syscall", [A_STRUCTLIT] = "StructLiteral",
@@ -23,7 +23,8 @@ static const char *const op_names[] = {
     [A_FUNREF] = "FunctionValue", [A_CALLVALUE] = "IndirectCall",
     [A_INTERFACEBOX] = "InterfaceValue", [A_INTERFACECALL] = "InterfaceCall",
     [A_PANIC] = "Panic", [A_DEFER] = "Defer", [A_TOSTRING] = "ToString",
-    [A_STRINGABLEBOX] = "StringableValue",
+    [A_STRINGABLEBOX] = "StringableValue", [A_RECOVER] = "Recover", [A_NUMCAST] = "NumericCast",
+    [A_NUMOP] = "NumericOperation", [A_FLOATNEG] = "FloatNegation",
     [A_ZEROSTRUCT] = "ZeroStruct",
     [A_SPAWN] = "Spawn",
 };
@@ -55,7 +56,7 @@ void dump_ast(const ast_node *node, int depth)
     case A_LVIDENT:
     case A_FUNCCALL:
     case A_FUNREF:
-        printf(" %s", Gsym[node->v.id].name);
+        printf(" %s", Gsym[node->v.id].name ? Gsym[node->v.id].name : "<temporary>");
         break;
     case A_FUNCTION:
     {
@@ -75,6 +76,13 @@ void dump_ast(const ast_node *node, int depth)
         dump_string(node->svalue, node->v.intvalue);
         break;
     case A_INTLIT:
+        if (node->type == TYPE_F64)
+            printf(" %.17g", (union { int64_t bits; double value; }){.bits = node->v.intvalue}.value);
+        else if (node->type == TYPE_U64)
+            printf(" %" PRIu64, (uint64_t)node->v.intvalue);
+        else
+            printf(" %" PRId64, node->v.intvalue);
+        break;
     case A_SCALE:
     case A_FIELD:
     case A_FIELDINIT:

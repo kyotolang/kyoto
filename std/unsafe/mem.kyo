@@ -6,17 +6,17 @@ function item_size<T>() -> i64 {
     return __runtime_item_size<T>();
 }
 
-unsafe function memmove(dst: *u8, src: *u8, len: i64) -> *u8 {
+unsafe function mem_move(dst: *u8, src: *u8, len: i64) -> *u8 {
     if (len <= 0) { return dst; }
     return __runtime_memmove(dst, src, len);
 }
 
-unsafe function memzero(dst: *u8, len: i64) -> *u8 {
+unsafe function mem_zero(dst: *u8, len: i64) -> *u8 {
     if (len <= 0) { return dst; }
     return __runtime_memzero(dst, len);
 }
 
-unsafe function memcpy(dst: *u8, src: *u8, len: i64) -> *u8 {
+unsafe function mem_copy(dst: *u8, src: *u8, len: i64) -> *u8 {
     i64 i = 0;
     while (i < len) {
         dst[i] = src[i];
@@ -26,7 +26,7 @@ unsafe function memcpy(dst: *u8, src: *u8, len: i64) -> *u8 {
     return dst;
 }
 
-unsafe function memset(dst: *u8, value: u8, len: i64) -> *u8 {
+unsafe function mem_set(dst: *u8, value: u8, len: i64) -> *u8 {
     i64 i = 0;
     while (i < len) {
         dst[i] = value;

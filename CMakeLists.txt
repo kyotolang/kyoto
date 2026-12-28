@@ -125,10 +125,10 @@ if(NOT WIN32)
 set(kyoto_runtime_object "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/kyoto-runtime.o")
 add_custom_command(OUTPUT "${kyoto_runtime_object}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-        COMMAND "${CMAKE_C_COMPILER}" -std=c99 -ffreestanding -fno-builtin -fno-stack-protector
+        COMMAND "${CMAKE_C_COMPILER}" -std=c99 -ffreestanding -fno-builtin -fno-stack-protector -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
                 -ffunction-sections -fdata-sections -c "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/gc.c"
                 -o "${kyoto_runtime_object}"
-        DEPENDS src/runtime/gc.c
+        DEPENDS src/runtime/gc.c include/internal/ast/node.h include/internal/scanner/token.h
         VERBATIM
 )
 add_custom_target(kyoto_runtime_object DEPENDS "${kyoto_runtime_object}")
@@ -171,10 +171,10 @@ if(KYOTO_WINDOWS_TARGET OR WIN32)
     set(win_imports "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/kyoto-kernel32.lib")
     add_custom_command(OUTPUT "${win_runtime}" "${win_imports}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-        COMMAND "${KYOTO_CLANG}" --target=x86_64-pc-windows-msvc -std=c99 -ffreestanding
+        COMMAND "${KYOTO_CLANG}" --target=x86_64-pc-windows-msvc -std=c99 -ffreestanding -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
                 -fno-stack-protector -mno-red-zone -c "${CMAKE_SOURCE_DIR}/src/runtime/gc.c" -o "${win_runtime}"
         COMMAND "${KYOTO_DLLTOOL}" -m i386:x86-64 -d "${CMAKE_SOURCE_DIR}/src/runtime/kernel32.def" -l "${win_imports}"
-        DEPENDS src/runtime/gc.c src/runtime/kernel32.def VERBATIM)
+        DEPENDS src/runtime/gc.c src/runtime/kernel32.def include/internal/ast/node.h include/internal/scanner/token.h VERBATIM)
     add_custom_target(windows_runtime DEPENDS "${win_runtime}" "${win_imports}")
     add_dependencies(kyoto windows_runtime)
     install(FILES "${win_runtime}" "${win_imports}" DESTINATION bin)

@@ -1,0 +1,20 @@
+import std::io;
+
+function handle_request() {
+    defer io::println("cleanup");
+    panic("request failed");
+}
+
+function main() {
+    spawn function() {
+        while (true) {
+            val event = recover();
+            io::print("coroutine ");
+            io::println(event.coroutine_id);
+            io::println(event.message);
+            io::println(event.stack_trace);
+        }
+    }();
+
+    spawn handle_request();
+}

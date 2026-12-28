@@ -1,0 +1,108 @@
+import std::containers::vector;
+import std::sync;
+import std::testing;
+
+enum color { red, green }
+struct counter { value: i64; }
+interface reader { function read(i64, i64, i64, i64, i64, i64, i64) -> i64; }
+
+function (self: counter) read(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64 {
+    self.value = self.value + a + b + c + d + e + f + g;
+    return self.value;
+}
+
+function equal<T: comparable>(a: T, b: T) -> bool { return a == b; }
+function render<T: stringable>(thing: T) -> string { return thing.to_string(); }
+
+var cleaned = 0;
+function cleanup() { cleaned = cleaned + 1; }
+
+function number(valid: bool) -> result<i64, string> {
+    if (valid) {
+        return result<i64, string>::ok(42);
+    }
+    return result<i64, string>::error("bad input");
+}
+
+function check_only(valid: bool) -> result<i64, string> {
+    val answer = number(valid);
+    if (answer.is_error) {
+        return result<i64, string>::error(answer.error);
+    }
+    return result<i64, string>::ok(1);
+}
+
+function convert(valid: bool) -> result<string, string> {
+    defer cleanup();
+    val answer = number(valid);
+    if (answer.is_error) {
+        return result<string, string>::error(answer.error);
+    }
+    return result<string, string>::ok(render(1 + answer.ok));
+}
+
+function unwrap<T>(source: option<T>, fallback: T) -> T {
+    if (source.is_some) { return source.some; }
+    return fallback;
+}
+
+function code(value: color) -> i64 {
+    if (value == color::green) { return 1; }
+    return 0;
+}
+
+function wide(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+    return a + b + c + d + e + f + g * 10 + h;
+}
+
+function worker(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, group: *sync::wait_group) {
+    defer group.done();
+    testing::assert_eq(99, wide(a, b, c, d, e, f, g, 8));
+}
+
+function match(value: i64) -> i64 { return value; }
+
+function main() {
+    testing::assert_eq(81, match(81));
+    testing::assert_eq(1, code(color::green));
+    testing::assert_eq(0, code(color::red));
+    testing::assert_eq(42, unwrap(option<i64>::some(42), 0));
+    testing::assert_eq(7, unwrap(option<i64>::none(), 7));
+    testing::assert_eq("43", convert(true).ok);
+    val failure = convert(false);
+    if (failure.is_ok) { panic(failure.ok); }
+    testing::assert(equal(failure.error, "bad input"), "wrong error");
+    testing::assert_eq(2, cleaned);
+    testing::assert_eq("bad input", check_only(false).error);
+    testing::assert_eq(1, check_only(true).ok);
+    val items = vector::new<i64>();
+    items.append(1);
+    items.append(2);
+    items.append(3);
+    var total = 0;
+    for item in items {
+        if (item == 2) { continue; }
+        total = total + item;
+    }
+    for (item in items) {
+        total = total + item;
+        break;
+    }
+    testing::assert_eq(5, total);
+    val original = &counter{ value: 10 };
+    val view: reader = original;
+    testing::assert_eq(38, view.read(1, 2, 3, 4, 5, 6, 7));
+    testing::assert_eq(38, view.read(1, 2, 3, 4, 5, 6, 7));
+    testing::assert_eq(10, original.value);
+    val callback = wide;
+    testing::assert_eq(99, callback(1, 2, 3, 4, 5, 6, 7, 8));
+    val group = sync::wait_group();
+    group.add(2);
+    spawn worker(1, 2, 3, 4, 5, 6, 7, group);
+    val outcome = recover(worker(1, 2, 3, 4, 5, 6, 7, group));
+    testing::assert(outcome.is_ok, "protected call");
+    group.wait();
+    group.add(1);
+    defer group.wait();
+    defer worker(1, 2, 3, 4, 5, 6, 7, group);
+}

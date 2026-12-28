@@ -16,3 +16,13 @@ add_custom_command(TARGET test_scanner
         POST_BUILD
         COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -R scanner_test
 )
+
+add_executable(scanner_reference reference.c)
+target_link_libraries(scanner_reference PRIVATE scanner global)
+add_test(NAME scanner_literals COMMAND $<TARGET_FILE:kyoto> test "${CMAKE_CURRENT_SOURCE_DIR}/literals.kyo")
+set_tests_properties(scanner_literals PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}" TIMEOUT 30)
+add_test(NAME scanner_parity COMMAND "${CMAKE_COMMAND}"
+    "-DKYOTO=$<TARGET_FILE:kyoto>" "-DREFERENCE=$<TARGET_FILE:scanner_reference>"
+    "-DROOT=${CMAKE_SOURCE_DIR}" "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/parity.cmake")
+set_tests_properties(scanner_parity PROPERTIES ENVIRONMENT "KYOTO_STDLIB=${KYOTO_STDLIB_DIR}" TIMEOUT 90)

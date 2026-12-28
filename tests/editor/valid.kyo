@@ -17,7 +17,7 @@ function main() -> i64 {
     var result: i64 = 0;
     unsafe {
         var data = alloc(1);
-        memory::memset(data, 65, 1);
+        memory::mem_set(data, 65, 1);
         result = first(data);
     }
     for (i64 i in 0..1) {

@@ -3,6 +3,8 @@ EXPORTS
     ExitProcess
     GetStdHandle
     GetCommandLineW
+    ReadFile
+    GetLastError
     WriteFile
     VirtualAlloc
     VirtualFree
@@ -13,3 +15,12 @@ EXPORTS
     TlsGetValue
     TlsSetValue
     GetCurrentThreadStackLimits
+    GetActiveProcessorCount
+    CreateEventW
+    SetEvent
+    WaitForSingleObject
+    ConvertThreadToFiberEx
+    ConvertFiberToThread
+    CreateFiberEx
+    SwitchToFiber
+    DeleteFiber

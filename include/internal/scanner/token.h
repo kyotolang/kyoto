@@ -101,6 +101,9 @@ typedef enum token_kind
     T_PANIC,
     T_DEFER,
     T_SPAWN,
+    T_I8, T_I16, T_U16, T_U32, T_U64, T_F32, T_F64,
+    T_FLOATLIT,
+    T_SWITCH, T_CASE, T_DEFAULT,
 } token_kind;
 
 // Compatibility aliases used elsewhere
@@ -115,8 +118,10 @@ typedef enum
     TYPE_I64,
     TYPE_BOOL,
     TYPE_NULL,
+    TYPE_I8, TYPE_I16, TYPE_U16, TYPE_U32, TYPE_U64, TYPE_F32, TYPE_F64,
 } type_t;
 
+#define MAX_PARAMS 32
 #define TYPE_STRUCT_BASE 10000
 #define TYPE_STRUCT_POINTER_BASE 20000
 #define TYPE_PARAM_BASE 4000
@@ -128,6 +133,9 @@ typedef enum
 int pointer_to(int type);
 int value_at(int type);
 int is_pointer(int type);
+int is_integer(int type);
+int is_unsigned(int type);
+int is_float(int type);
 int type_size(int type);
 int storage_size(int type);
 const char *type_name(int type);

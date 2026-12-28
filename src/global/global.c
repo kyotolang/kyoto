@@ -19,6 +19,7 @@ int Functionid = -1;
 int LocalOffset = 0;
 int UnsafeDepth = 0;
 int LoopDepth = 0;
+int SwitchDepth = 0;
 const char *SourcePath = NULL;
 int CheckMode = 0;
 int TreeMode = 0;

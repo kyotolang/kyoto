@@ -7,6 +7,7 @@
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <internal/global/global.h>
@@ -16,9 +17,8 @@
 static int next(void);
 static int skip(void);
 static void putback(int c);
-static uint64_t scanint(int c);
+static void scan_number(int c, token *t);
 static int scanstr(void);
-static int chrpos(char *s, int c);
 static int keyword(char *s);
 static source_pos last_start;
 static source_pos last_token_end;
@@ -204,8 +204,7 @@ int scan(token *t)
     default:
         if (isdigit(c))
         {
-            t->value = scanint(c);
-            t->token = T_INTLIT;
+            scan_number(c, t);
             break;
         }
         if (isalpha(c) || '_' == c)
@@ -273,10 +272,14 @@ static int keyword(char *s)
             return T_BOOL;
         break;
     case 'c':
+        if (!strcmp(s, "case"))
+            return T_CASE;
         if (!strcmp(s, "continue"))
             return T_CONTINUE;
         break;
     case 'd':
+        if (!strcmp(s, "default"))
+            return T_DEFAULT;
         if (!strcmp(s, "defer"))
             return T_DEFER;
         break;
@@ -295,6 +298,10 @@ static int keyword(char *s)
             return T_IF;
         if (!strcmp(s, "i32"))
             return T_I32;
+        if (!strcmp(s, "i8"))
+            return T_I8;
+        if (!strcmp(s, "i16"))
+            return T_I16;
         if (!strcmp(s, "i64"))
             return T_I64;
         if (!strcmp(s, "in"))
@@ -313,6 +320,12 @@ static int keyword(char *s)
     case 'u':
         if (!strcmp(s, "u8"))
             return T_U8;
+        if (!strcmp(s, "u16"))
+            return T_U16;
+        if (!strcmp(s, "u32"))
+            return T_U32;
+        if (!strcmp(s, "u64"))
+            return T_U64;
         if (!strcmp(s, "union"))
             return T_UNION;
         if (!strcmp(s, "unsafe"))
@@ -331,6 +344,10 @@ static int keyword(char *s)
             return T_WHILE;
         break;
     case 'f':
+        if (!strcmp(s, "f32"))
+            return T_F32;
+        if (!strcmp(s, "f64"))
+            return T_F64;
         if (!strcmp(s, "false"))
             return T_FALSE;
         if (!strcmp(s, "for"))
@@ -339,6 +356,8 @@ static int keyword(char *s)
             return T_FUNCTION;
         break;
     case 's':
+        if (!strcmp(s, "switch"))
+            return T_SWITCH;
         if (!strcmp(s, "spawn"))
             return T_SPAWN;
         if (!strcmp(s, "struct"))
@@ -471,21 +490,82 @@ static int skip(void)
     }
 }
 
-static uint64_t scanint(int c)
+static void scan_number(int c, token *t)
 {
-    int k;
-    uint64_t v = 0;
-
-    while ((k = chrpos("0123456789", c)) >= 0)
+    char digits[TEXTLEN + 1];
+    int length = 0, floating = 0;
+    while (isdigit(c))
     {
-        if (v > (UINT64_C(9223372036854775808) - k) / 10)
-            fatalf("integer literal out of i64 range on line %d\n", Line);
-        v = v * 10 + k;
+        if (length == TEXTLEN)
+            fatalf("numeric literal too long on line %d\n", Line);
+        digits[length++] = (char)c;
         c = next();
     }
-
+    if (c == '.')
+    {
+        int following = fgetc(Infile);
+        if (following != EOF)
+            ungetc(following, Infile);
+        if (isdigit(following))
+        {
+            floating = 1;
+            if (length == TEXTLEN)
+                fatalf("numeric literal too long on line %d\n", Line);
+            digits[length++] = '.';
+            c = next();
+            while (isdigit(c))
+            {
+                if (length == TEXTLEN)
+                    fatalf("numeric literal too long on line %d\n", Line);
+                digits[length++] = (char)c;
+                c = next();
+            }
+        }
+    }
+    if (c == 'e' || c == 'E')
+    {
+        floating = 1;
+        if (length > TEXTLEN - 2)
+            fatalf("numeric literal too long on line %d\n", Line);
+        digits[length++] = (char)c;
+        c = next();
+        if (c == '+' || c == '-')
+        {
+            digits[length++] = (char)c;
+            c = next();
+        }
+        if (!isdigit(c))
+            fatalf("exponent needs digits on line %d\n", Line);
+        while (isdigit(c))
+        {
+            if (length == TEXTLEN)
+                fatalf("numeric literal too long on line %d\n", Line);
+            digits[length++] = (char)c;
+            c = next();
+        }
+    }
+    if (floating)
+    {
+        digits[length] = '\0';
+        double value = strtod(digits, NULL);
+        memcpy(&t->value, &value, sizeof(value));
+        t->token = T_FLOATLIT;
+        putback(c);
+        return;
+    }
+    if (c == 'u')
+        fatalf("declare an unsigned integer with an explicit type, e.g. u64 value = 81; on line %d\n", Line);
     putback(c);
-    return v;
+    uint64_t value = 0;
+    for (int i = 0; i < length; i++)
+    {
+        unsigned digit = digits[i] - '0';
+        if (value > (UINT64_MAX - digit) / 10)
+            fatalf("integer literal out of u64 range on line %d\n", Line);
+        value = value * 10 + digit;
+    }
+    t->token = T_INTLIT;
+    t->value = value;
 }
 
 static int scanstr(void)
@@ -532,10 +612,4 @@ static int scanstr(void)
 
     Text[i] = '\0';
     return i;
-}
-
-static int chrpos(char *s, int c)
-{
-    char *p = strchr(s, c);
-    return (int)(p ? p - s : -1);
 }

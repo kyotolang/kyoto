@@ -31,6 +31,20 @@ function foo() {
     io::println("hello from foo");
 }
 
+function (state: *phase) long_running() {
+    val message = string::concat("queued ", "continuation\n");
+    while (state.value == 0) {}
+    write_line(message);
+    state.finished = 1;
+}
+
+function (state: *phase) unblock() {
+    for (i64 i in 0..130) {
+        val temporary = string::concat("collection ", "while queued");
+    }
+    state.value = 1;
+}
+
 function main() {
     io::println("hello from main");
     foo();
@@ -46,6 +60,11 @@ function main() {
     state.value = 2;
     while (state.finished == 0) {}
 
+    val waiting = &phase{};
+    spawn waiting.long_running();
+    spawn waiting.unblock();
+    while (waiting.finished == 0) {}
+
     var number = 7;
     write_line("main scheduling\n");
     val callback = function(value: i64) {
@@ -54,7 +73,9 @@ function main() {
     spawn callback(number);
     number = 8;
     spawn function() {
-        defer write_line("spawn defer\n");
-        write_line("from spawn\n");
+        spawn function() {
+            defer write_line("spawn defer\n");
+            write_line("from spawn\n");
+        }()
     }()
 }

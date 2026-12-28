@@ -41,7 +41,15 @@ ast_node *var_declaration(void)
     if (Token.token == T_ASSIGN)
     {
         scan(&Token);
-        value = binexpr(0);
+        // A plain decimal initializer can use the entire declared u64 range.
+        if (type == TYPE_U64 && Token.token == T_INTLIT && Token.value > INT64_MAX)
+        {
+            value = make_typed_leaf(A_INTLIT, (int64_t)Token.value, TYPE_U64);
+            value->span = Token.span;
+            scan(&Token);
+        }
+        else
+            value = binexpr(0);
     }
     else if (inferred)
     {

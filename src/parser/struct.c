@@ -33,6 +33,7 @@ void struct_declaration(void)
                 fatalf("generic parameter expected on line %d\n", Line);
             add_generic_parameter(id, Text);
             scan(&Token);
+            constrain_parameter(id, parse_constraint());
             if (Token.token != T_COMMA)
                 break;
             scan(&Token);

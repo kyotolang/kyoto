@@ -3,8 +3,13 @@ struct string {
     private length: i64;
 }
 
+union recover {
+    ok;
+    caught: string;
+}
+
 interface stringable {
-    function toString() -> string;
+    function to_string() -> string;
 }
 
 function __from_bool(value: bool) -> string {
@@ -14,6 +19,24 @@ function __from_bool(value: bool) -> string {
 
 function size(text: string) -> i64 {
     return text.length;
+}
+
+function slice(text: string, start: i64, end: i64) -> string {
+    if (start < 0 || end < start || end > text.length) {
+        panic("string slice out of bounds");
+    }
+    if (start == end) { return ""; }
+    unsafe {
+        return string { data: text.data + start, length: end - start };
+    }
+}
+
+unsafe function from_bytes(data: *u8, length: i64) -> string {
+    if (length < 0) { panic("negative string length"); }
+    if (length == 0) { return ""; }
+    
+    // caller must keep these bytes immutable and valid for the string lifetime
+    return string { data: data, length: length };
 }
 
 function byte_at(text: string, index: i64) -> i64 {
@@ -84,6 +107,22 @@ function from_u8(value: u8) -> string {
     return from_i64(value);
 }
 
+function from_u64(value: u64) -> string {
+    unsafe {
+        val data = alloc(20);
+        var offset = 20;
+        var remaining = value;
+        while (true) {
+            offset = offset - 1;
+            data[offset] = 48 + remaining % 10;
+            remaining = remaining / 10;
+            if (remaining == 0) {
+                return string{data: data + offset, length: 20 - offset};
+            }
+        }
+    }
+}
+
 function concat(left: string, right: string) -> string {
     unsafe {
     i64 length = left.length + right.length;
@@ -103,7 +142,7 @@ function concat(left: string, right: string) -> string {
     }
 }
 
-unsafe function strlen(s: *u8) -> i64 {
+unsafe function str_len(s: *u8) -> i64 {
     i64 n = 0;
     while (s[n] != 0) {
         n = n + 1;
@@ -111,7 +150,7 @@ unsafe function strlen(s: *u8) -> i64 {
     return n;
 }
 
-unsafe function strcmp(left: *u8, right: *u8) -> i64 {
+unsafe function str_cmp(left: *u8, right: *u8) -> i64 {
     i64 i = 0;
     while (left[i] == right[i]) {
         if (left[i] == 0) {

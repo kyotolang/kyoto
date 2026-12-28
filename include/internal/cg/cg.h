@@ -28,10 +28,13 @@ void cgpostamble(void);
 void freeall_registers(void);
 
 int cgloadsymbol(int id);
-int cgloadarg(int index);
+int cgthunkpreamble(char *name, const char *trace);
 
+void cgsetint(int r, int64_t x);
 int cgloadint(int64_t value);
 int cgmod(int r1, int r2);
+int cgfloatneg(int r, int type);
+int cgwidth(int r, int type);
 int cgnot(int r);
 int cgmove(int target, int source);
 int cgdup(int source);
@@ -67,6 +70,7 @@ int cgsave(void);
 void cgrestore(int saved);
 void cgpusharg(int r);
 void cgqueuecall(int argc, const char *runtime);
+int cgcallresult(void);
 void cgpoll(void);
 int cgcall(char *name, int argc);
 int cgloadfuncaddress(char *name);

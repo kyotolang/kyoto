@@ -1,0 +1,112 @@
+import std::atomic;
+import std::string;
+import std::sync;
+import std::unsafe::parking;
+
+struct counter { value: i64; }
+
+function increment(mutex: *sync::mutex, arrived: *sync::wait_group, finished: *sync::wait_group, total: *counter, verify_marker: bool) {
+    var marker = "mutex";
+    if (verify_marker) {
+        marker = string::concat("mu", "tex");
+    }
+    arrived.done();
+    mutex.lock();
+    if (!string::equals(marker, "mutex")) {
+        panic("GC lost a parked coroutine's local value");
+    }
+    total.value = total.value + 1;
+    mutex.unlock();
+    finished.done();
+}
+
+function release(mutex: *sync::mutex, arrived: *sync::wait_group) {
+    arrived.wait();
+    for (i64 i in 0..160) {
+        val temporary = string::concat("Collect", " while other coroutines wait");
+    }
+    mutex.unlock();
+}
+
+function watch(gate: *sync::wait_group, arrived: *sync::wait_group, finished: *sync::wait_group) {
+    arrived.done();
+    gate.wait();
+    finished.done();
+}
+
+function observe_value(word: *counter, value: i64, finished: *sync::wait_group) {
+    unsafe {
+        parking::wait_until(&word.value, value);
+    }
+    finished.done();
+}
+
+function check_primitives() {
+    val word = &counter{};
+    unsafe {
+        val address = &word.value;
+        atomic::store(address, 5);
+        if (atomic::exchange(address, 8) != 5 || atomic::fetch_add(address, -3) != 8) {
+            panic("atomic operations must return the previous value");
+        }
+        if (atomic::compare_exchange(address, 8, 0) || !atomic::compare_exchange(address, 5, 0)) {
+            panic("compare_exchange must only write when the expected value matches");
+        }
+        if (atomic::load(address) != 0) {
+            panic("atomic load returned the wrong value");
+        }
+    }
+
+    val first = sync::wait_group();
+    val second = sync::wait_group();
+    first.add(1);
+    second.add(1);
+    spawn observe_value(word, 1, first);
+    spawn observe_value(word, 2, second);
+    unsafe {
+        atomic::store(&word.value, 1);
+        parking::wake_value(&word.value, 1);
+    }
+    first.wait();
+    unsafe {
+        atomic::store(&word.value, 2);
+        parking::wake_value(&word.value, 2);
+    }
+    second.wait();
+}
+
+function main() {
+    check_primitives();
+    val mutex = &sync::mutex{};
+    val arrived = sync::wait_group();
+    val finished = &sync::wait_group{};
+    val total = &counter{};
+    val count = 256;
+
+    mutex.lock();
+    arrived.add(count);
+    finished.add(count);
+    for (i64 i in 0..count) {
+        spawn increment(mutex, arrived, finished, total, i == 0);
+    }
+    spawn release(mutex, arrived);
+    finished.wait();
+    if (total.value != count) {
+        panic("mutex lost a protected increment");
+    }
+
+    val gate = sync::wait_group();
+    gate.wait();
+    gate.add(2);
+    arrived.add(count);
+    finished.add(count);
+    for (i64 i in 0..count) {
+        spawn watch(gate, arrived, finished);
+    }
+    arrived.wait();
+    gate.add(-2);
+    finished.wait();
+    val unused = sync::mutex();
+    unused.lock();
+    unused.unlock();
+}

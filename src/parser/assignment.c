@@ -38,7 +38,7 @@ ast_node *assignment_statement(void)
         scan(&Token);
         match_ident();
         name_span.end = Token.span.end;
-        int function = resolve_qualified(name, Text, name_span);
+        int function = callable_symbol(resolve_qualified(name, Text, name_span));
         reference_symbol(function, name_span);
         if (Gsym[function].stype != S_FUNC)
             fatalf("qualified function expected\n");
@@ -52,6 +52,8 @@ ast_node *assignment_statement(void)
         diagnostic_at(name_span);
         fatalf("undeclared variable %s\n", name);
     }
+    if (Token.token == T_LPAREN)
+        id = callable_symbol(id);
     reference_symbol(id, name_span);
     if (Token.token == T_LPAREN || (Token.token == T_LT && Gsym[id].type_params))
     {

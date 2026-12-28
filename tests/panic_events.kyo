@@ -1,0 +1,74 @@
+import std::io;
+import std::string;
+import std::sync;
+import std::testing;
+
+var completed = 0;
+
+function cleanup() {
+    completed = completed + 1;
+}
+
+function fail_request() {
+    panic(string::concat("request", " failed"));
+}
+
+function request(gate: *sync::wait_group) {
+    defer gate.done();
+    defer cleanup();
+    fail_request();
+}
+
+function burst(index: i64, workers: *sync::wait_group) {
+    defer workers.done();
+    panic(string::concat("burst ", index.to_string()));
+}
+
+function main() {
+    // A direct waiter in main is active before the first worker can panic.
+    val workers = sync::wait_group();
+    workers.add(80);
+    for (i64 i in 0..80) {
+        spawn burst(i, workers);
+    }
+    workers.wait();
+    for (i64 i in 0..80) {
+        val queued = recover();
+        u64 id = queued.coroutine_id;
+        u64 first_id = 2;
+        u64 last_id = 81;
+        testing::assert(id >= first_id && id <= last_id, "wrong burst coroutine");
+        testing::assert_eq(string::concat("burst ", (id - first_id).to_string()), queued.message);
+        testing::assert_eq("  in kyoto/tests/panic_events.burst", queued.stack_trace);
+    }
+    val done = sync::wait_group();
+    done.add(1);
+    spawn function(done: *sync::wait_group) {
+        defer io::println("listener stopped");
+        for (i64 i in 0..96) {
+            val failure: panic_event = recover();
+            testing::assert_eq("request failed", failure.message);
+            u64 listener_id = 82;
+            testing::assert(failure.coroutine_id > listener_id, "reused coroutine ID");
+            testing::assert_eq("  in kyoto/tests/panic_events.fail_request\n  in kyoto/tests/panic_events.request", failure.stack_trace);
+        }
+        testing::assert_eq(96, completed);
+        done.done();
+        val finalEvent = recover();
+        testing::assert_eq("main failed", finalEvent.message);
+        u64 main_id = 1;
+        testing::assert_eq(main_id, finalEvent.coroutine_id);
+        testing::assert_eq("  in kyoto/tests/panic_events.main", finalEvent.stack_trace);
+        io::println("main recovered");
+        val idle = recover();
+        panic("unexpected event");
+    }(done);
+    for (i64 i in 0..96) {
+        val gate = sync::wait_group();
+        gate.add(1);
+        spawn request(gate);
+        gate.wait();
+    }
+    done.wait();
+    panic("main failed");
+}

@@ -1,0 +1,26 @@
+struct element<T> {
+    private next: *element<T>;
+    private prev: *element<T>;
+
+    private value: T;
+}
+
+function (e: *element<T>) next() -> *element<T> {
+    if (e.next != null) {
+        return e.next;
+    }
+
+    return null;
+}
+
+function (e: *element<T>) prev() -> *element<T> {
+    if (e.prev != null) {
+        return e.prev;
+    }
+
+    return null;
+}
+
+struct list {
+
+}

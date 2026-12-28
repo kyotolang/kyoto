@@ -12,7 +12,7 @@ int is_enum(int type) { return type >= TYPE_ENUM_BASE && type < TYPE_ENUM_BASE +
 int is_union(int type) { return type >= TYPE_UNION_BASE && type < TYPE_UNION_BASE + NSYMBOLS; }
 int is_interface(int type) { return type >= TYPE_INTERFACE_BASE && type < TYPE_INTERFACE_BASE + NSYMBOLS; }
 #define MAX_FUNCTION_TYPES 300
-static struct { int params[6], count, result, unsafe_fn; } function_types[MAX_FUNCTION_TYPES];
+static struct { int params[MAX_PARAMS], count, result, unsafe_fn; } function_types[MAX_FUNCTION_TYPES];
 static int function_count;
 
 int function_type(const int *params, int count, int result, int unsafe_fn)
@@ -64,6 +64,19 @@ int is_pointer(int type)
            (type >= TYPE_STRUCT_POINTER_BASE && type < TYPE_STRUCT_POINTER_BASE + NSYMBOLS);
 }
 
+int is_integer(int type)
+{
+    return (type >= TYPE_U8 && type <= TYPE_I64) ||
+           (type >= TYPE_I8 && type <= TYPE_U64);
+}
+
+int is_unsigned(int type)
+{
+    return type == TYPE_U8 || type == TYPE_U16 || type == TYPE_U32 || type == TYPE_U64;
+}
+
+int is_float(int type) { return type == TYPE_F32 || type == TYPE_F64; }
+
 int type_size(int type)
 {
     if (is_interface(type))
@@ -85,13 +98,21 @@ int type_size(int type)
     case TYPE_VOID:
         return 0;
     case TYPE_U8:
+    case TYPE_I8:
     case TYPE_BOOL:
         return 1;
+    case TYPE_I16:
+    case TYPE_U16:
+        return 2;
     case TYPE_NULL:
         return 0;
     case TYPE_I32:
+    case TYPE_U32:
+    case TYPE_F32:
         return 4;
     case TYPE_I64:
+    case TYPE_U64:
+    case TYPE_F64:
         return 8;
     default:
         fatalf("unknown type %d in type_size()\n", type);
@@ -115,7 +136,20 @@ const char *type_name(int type)
     if (is_enum(type))
         return Gsym[type - TYPE_ENUM_BASE].name;
     if (is_union(type))
-        return Gsym[type - TYPE_UNION_BASE].name;
+    {
+        int id = type - TYPE_UNION_BASE;
+        int args[4], count = generic_struct_arguments(id, args);
+        if (!count)
+            return Gsym[id].name;
+        static char names[16][256];
+        static unsigned int next;
+        char *name = names[next++ % 16];
+        if (count == 1)
+            snprintf(name, 256, "option<%.240s>", type_name(args[0]));
+        else
+            snprintf(name, 256, "result<%.120s, %.120s>", type_name(args[0]), type_name(args[1]));
+        return name;
+    }
     if (is_function_type(type))
     {
         static char names[4][256];
@@ -159,6 +193,13 @@ const char *type_name(int type)
         return "i32";
     case TYPE_I64:
         return "i64";
+    case TYPE_I8: return "i8";
+    case TYPE_I16: return "i16";
+    case TYPE_U16: return "u16";
+    case TYPE_U32: return "u32";
+    case TYPE_U64: return "u64";
+    case TYPE_F32: return "f32";
+    case TYPE_F64: return "f64";
     case TYPE_BOOL:
         return "bool";
     case TYPE_NULL:
@@ -190,8 +231,12 @@ int type_compatible(int expected, int actual)
     }
     if (expected == TYPE_BOOL || expected == TYPE_NULL)
         return 0;
+    if (is_float(expected))
+        return is_float(actual) || is_integer(actual);
+    if (is_float(actual))
+        return 0;
     if (actual == TYPE_BOOL)
-        return expected == TYPE_U8 || expected == TYPE_I32 || expected == TYPE_I64;
+        return is_integer(expected);
     if (is_enum(expected) || is_enum(actual) ||
         is_union(expected) || is_union(actual) || is_function_type(expected) || is_function_type(actual) ||
         is_type_parameter(expected) || is_type_parameter(actual) || is_interface(actual))
